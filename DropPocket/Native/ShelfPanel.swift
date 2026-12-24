@@ -144,6 +144,8 @@ final class ShelfPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         if let preview, preview.isVisible {
             preview.close()
+        } else if store.zip.presentsSheet || store.zip.active {
+            store.zip.dismiss(store)
         } else if store.showingRemoved {
             store.showingRemoved = false
         } else {
@@ -163,7 +165,7 @@ final class ShelfPanel: NSPanel {
     // Only the key shelf handles these commands. No global key listener.
     private func handleShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, picker == nil else { return false }
-        if store.showingRemoved {
+        if store.showingRemoved || store.zip.presentsSheet {
             if Int(event.keyCode) == kVK_Escape { cancelOperation(nil) }
             return Int(event.keyCode) == kVK_Escape
         }
@@ -173,6 +175,7 @@ final class ShelfPanel: NSPanel {
             case "a": store.selectAll()
             case "z": store.undo()
             case "o": chooseFiles()
+            case "j": store.zip.start(store)
             case "s":
                 let batch = store.delivery()
                 if store.ready(batch) { chooseFiles(.export(batch, clearAfterSaving: false)) }

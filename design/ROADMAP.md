@@ -61,10 +61,21 @@ The first milestone is a reliable Finder round trip. P0 establishes the shell, P
 
 ## P4 · Verified ZIP · v0.4.0
 
-- [ ] P4.1 Qualify a streaming ZIP implementation. Measure peak memory and cancellation latency for a large file and many tiny files. Pin the chosen dependency and commit Package.resolved.
-- [ ] P4.2 Freeze ZIP All or ZIP Selected at click time. Test name collisions, Unicode, nested folders, overlaps, hidden entries, external links and repacking.
-- [ ] P4.3 Add preflight, byte progress, cancellation, reopen and integrity checks. Test no space, changed source, volume loss and corrupt output.
-- [ ] P4.4 Implement Keep ZIP Only, Keep Both, dismiss, Undo, rename, preview and Save As. Cover additions during compression and selection changes.
+- [x] P4.1 Qualify a streaming ZIP implementation. Measure peak memory and cancellation latency for a large file and many tiny files. Pin the chosen dependency and include Package.resolved in the project.
+- [x] P4.2 Freeze ZIP All or ZIP Selected at click time. Test name collisions, Unicode, nested folders, overlaps, hidden entries, external links and repacking.
+- [x] P4.3 Add preflight, byte progress, cancellation, reopen and integrity checks. Test no space, changed source, volume loss and corrupt output.
+- [x] P4.4 Implement Keep ZIP Only, Keep Both, dismiss, Undo, rename, preview and Save As. Cover additions during compression and selection changes.
+
+**Qualification · 2026-12-24.** ZIPFoundation 0.9.21 is pinned through Swift Package Manager. Run `make test-zip-profile` on a logged-in Mac to repeat the measurements. Each Debug test runs in its own process. These macOS 27.2.1 samples use highly compressible synthetic data. RSS includes the host and XCTest. The cancellation sample measures time from cancelling inside a progress callback at one-third of input bytes to receiving the cancellation error.
+
+| Fixture | Inspect, compress and verify | Baseline → peak RSS | Cancel |
+| --- | --- | --- | --- |
+| 1 × 256 MiB | 0.773 s | 85.5 → 86.7 MiB | 0.84 ms |
+| 2,000 × 512 bytes | 0.522 s | 89.9 → 117.6 MiB | 0.55 ms |
+
+The first large-file prototype peaked at 279 MiB with Foundation reads. Switching the provider to positional reads removed that growth. ZIPFoundation rewrites the central directory when appending each entry. Larger entry counts need separate profiling.
+
+**Verification.** ZIPServiceTests covers Unicode, overlaps, hidden entries, links, collisions, simulated insufficient capacity, source replacement and corrupt ZIPs. ZIPWorkflowTests exercises both keep choices, pending decisions across reopening, arrivals while writing and choosing, cancellation, all repacking choices, rename, content preview, recovery and independent export. A separate test ejected a read-only APFS image between inspection and writing. The source row and selection survived, with no output or partial left. On a separate archive with Chinese names and 2 MiB of random data, macOS `ditto` and Python `zipfile` both recovered the exact names and bytes.
 
 **Exit check.** With A–D visible, archive B and D and add E during writing. Expect A, ZIP, C, E after replacement and A, ZIP, B, C, D, E after keeping both. Verify undo, restart and independent export. No failure can replace the inputs.
 

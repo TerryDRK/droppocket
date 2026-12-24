@@ -6,17 +6,19 @@ import Observation
 final class PocketItem: Identifiable {
     let id: UUID
     let file: FileReference
+    var archive: ZIPInfo?
     var url: URL { file.url }
     var name: String { url.lastPathComponent }
     private(set) var bytes: Int64?
     private(set) var measuring = false
     @ObservationIgnored private var measurement: Task<Void, Never>?
 
-    var saved: SavedItem { SavedItem(id: id, file: file) }
+    var saved: SavedItem { SavedItem(id: id, file: file, archive: archive) }
 
-    init(id: UUID = UUID(), file: FileReference) {
+    init(id: UUID = UUID(), file: FileReference, archive: ZIPInfo? = nil) {
         self.id = id
         self.file = file
+        self.archive = archive
         bytes = file.bytes
     }
 
@@ -52,7 +54,8 @@ final class PocketStore {
     private var state = Snapshot() {
         didSet { scheduleSave() }
     }
-    private let library: PocketLibrary?
+    let library: PocketLibrary?
+    let zip = ZIPController()
     @ObservationIgnored private var writer: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var deleting = Set<UUID>()
@@ -70,7 +73,7 @@ final class PocketStore {
     var selected: Set<UUID> { state.selected }
     var focusedID: UUID? { state.focus }
     var focusedItem: PocketItem? { items.first { $0.id == focusedID } }
-    var canUndo: Bool { !history.isEmpty }
+    var canUndo: Bool { !history.isEmpty && !zip.active }
     private(set) var repeated = Set<UUID>()
     private(set) var notice: String?
     private var batches = 0
@@ -134,7 +137,14 @@ final class PocketStore {
         }
         if !additions.isEmpty {
             showingRemoved = false
-            recordChange()
+            if zip.pendingOutput != nil, var snapshot = history.last {
+                // The pending ZIP remains the next Undo step, even when an
+                // import completes while the keep prompt is on screen.
+                snapshot.items.append(contentsOf: additions)
+                recordChange(snapshot)
+            } else {
+                recordChange()
+            }
             state.items.append(contentsOf: additions)
             for item in additions { item.measureIfNeeded() }
         }
@@ -193,7 +203,7 @@ final class PocketStore {
 
     // Insertion slots refer to the order before the row is lifted.
     func move(_ id: UUID, before slot: Int) {
-        guard (0...items.count).contains(slot),
+        guard !zip.active, (0...items.count).contains(slot),
               let source = items.firstIndex(where: { $0.id == id }) else { return }
         let destination = slot > source ? slot - 1 : slot
         guard source != destination else { return }
@@ -211,9 +221,15 @@ final class PocketStore {
         remove(ids: Set(items.filter { ids.contains(ObjectIdentifier($0)) }.map(\.id)))
     }
 
-    private func remove(ids: Set<UUID>) {
+    private func remove(ids: Set<UUID>, recording: Bool = true) {
         guard !ids.isEmpty, items.contains(where: { ids.contains($0.id) }) else { return }
-        recordChange()
+        if recording {
+            guard zip.pendingOutput == nil, ids.isDisjoint(with: zip.protectedIDs) else {
+                notice = "Finish or cancel the ZIP before removing these items."
+                return
+            }
+            recordChange()
+        }
         for (position, item) in items.enumerated() where ids.contains(item.id) {
             item.stopMeasuring()
             if item.file.owned { state.removed.append(removal(for: item, position: position)) }
@@ -227,14 +243,14 @@ final class PocketStore {
         dismissNotice()
     }
 
-    private func recordChange() {
+    private func recordChange(_ snapshot: Snapshot? = nil) {
         // Bound the references (including their security scopes) retained for Undo.
         if history.count == 50 { history.removeFirst() }
-        history.append(state)
+        history.append(snapshot ?? state)
     }
 
     func undo() {
-        guard var previous = history.popLast() else { return }
+        guard canUndo, var previous = history.popLast() else { return }
         let restoring = Set(previous.items.map(\.id))
         let retired = Set(previous.removed.map(\.id))
         for (position, item) in items.enumerated() where !restoring.contains(item.id) {
@@ -255,6 +271,8 @@ final class PocketStore {
         notice = nil
         repeated.removeAll()
     }
+
+    func showNotice(_ text: String) { notice = text }
 }
 
 extension PocketStore {
@@ -262,7 +280,7 @@ extension PocketStore {
         defer { loading = false }
         do {
             let (manifest, loaded, needsSave) = try await library.load()
-            let rows = loaded.map { PocketItem(id: $0.id, file: $0.file) }
+            let rows = loaded.map { PocketItem(id: $0.id, file: $0.file, archive: $0.archive) }
             state = Snapshot(items: rows, selected: manifest.selected, focus: manifest.focus,
                              anchor: manifest.anchor, removed: manifest.removed)
             deleting = manifest.deleting
@@ -307,7 +325,7 @@ extension PocketStore {
     }
 
     func locate(_ id: UUID, at url: URL) async {
-        guard let item = items.first(where: { $0.id == id }), !item.file.owned else { return }
+        guard !zip.active, let item = items.first(where: { $0.id == id }), !item.file.owned else { return }
         guard let file = await inspect([url]).first,
               file.isDirectory == item.file.isDirectory else {
             notice = "Choose a readable replacement of the same type."
@@ -317,7 +335,7 @@ extension PocketStore {
             notice = "That item is already in the pocket."
             return
         }
-        guard let index = items.firstIndex(where: { $0 === item }) else { return }
+        guard !zip.active, let index = items.firstIndex(where: { $0 === item }) else { return }
         recordChange()
         replace(at: index, with: file)
         notice = file.bookmark?.data == nil && library != nil ? "Access may be needed again after reopening." : nil
@@ -326,7 +344,7 @@ extension PocketStore {
     private func replace(at index: Int, with file: FileReference) {
         let old = state.items[index]
         old.stopMeasuring()
-        let next = PocketItem(id: old.id, file: file)
+        let next = PocketItem(id: old.id, file: file, archive: old.archive)
         state.items[index] = next
         next.measureIfNeeded()
     }
@@ -358,6 +376,12 @@ extension PocketStore {
         savingCopies = true
         defer { savingCopies = false }
         let saved = await PocketLibrary.export(batch.map(\.file), to: folder, excluding: library?.root)
+        if saved == batch.count {
+            for item in batch where item.archive != nil {
+                item.archive?.saved = true
+                scheduleSave()
+            }
+        }
         notice = saved == batch.count ? "Saved \(saved) to \(folder.lastPathComponent)." :
             "Saved \(saved) of \(batch.count). Check access and free space."
         return saved == batch.count
@@ -373,9 +397,9 @@ extension PocketStore {
             notice = "This local copy is unavailable."
             return
         }
-        guard removed.contains(where: { $0.id == id }) else { return }
+        guard zip.pendingOutput == nil, removed.contains(where: { $0.id == id }) else { return }
         recordChange()
-        let item = PocketItem(id: id, file: restored.file)
+        let item = PocketItem(id: id, file: restored.file, archive: restored.archive)
         state.removed.removeAll { $0.id == id }
         state.items.insert(item, at: min(entry.position, state.items.count))
         item.measureIfNeeded()
@@ -404,5 +428,42 @@ extension PocketStore {
         }
         deleting.formUnion(ids)
         state.removed.removeAll { ids.contains($0.id) }
+    }
+}
+
+extension PocketStore {
+    func zipRequest(all: Bool) -> ZIPRequest {
+        let inputs = (all ? items : delivery()).map {
+            ZIPInput(id: $0.id, file: $0.file, archive: $0.archive)
+        }
+        return ZIPRequest(inputs: inputs, selected: selected, focus: focusedID, anchor: state.anchor)
+    }
+
+    func restoreSelection(_ request: ZIPRequest) {
+        state.selected = request.selected.intersection(items.map(\.id))
+        state.focus = request.focus.flatMap { selected.contains($0) ? $0 : nil }
+        state.anchor = request.anchor.flatMap { selected.contains($0) ? $0 : nil }
+    }
+
+    // Both keep choices share a single undo snapshot, taken after any arrivals.
+    func insertZIP(_ output: LoadedItem, request: ZIPRequest) {
+        restoreSelection(request)
+        recordChange()
+        let index = items.firstIndex { request.ids.contains($0.id) } ?? items.endIndex
+        let zip = PocketItem(id: output.id, file: output.file, archive: output.archive)
+        state.items.insert(zip, at: index)
+        select(zip.id)
+        dismissNotice()
+    }
+
+    func keepZIP(_ output: UUID, replacing ids: Set<UUID>) {
+        guard items.contains(where: { $0.id == output && $0.archive != nil }) else { return }
+        remove(ids: ids, recording: false)
+        select(output)
+    }
+
+    func updateZIP(_ id: UUID, file: FileReference) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        replace(at: index, with: file)
     }
 }

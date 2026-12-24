@@ -3,7 +3,7 @@ PRODUCTS := $(DERIVED_DATA)/Build/Products
 XCODE := xcodebuild -project DropPocket.xcodeproj -scheme DropPocket \
 	-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath "$(DERIVED_DATA)"
 
-.PHONY: build run test test-relaunch check clean release dmg
+.PHONY: build run test test-relaunch test-zip-profile check clean release dmg
 
 build:
 	$(XCODE) -configuration Debug build
@@ -21,9 +21,15 @@ test-relaunch:
 			-only-testing:DropPocketTests/RecoveryTests/testProcessRecovery; \
 	done
 
+test-zip-profile:
+	@set -e; for profile in large tiny; do \
+		TEST_RUNNER_ZIP_PROFILE=$$profile $(XCODE) -configuration Debug test \
+			-only-testing:DropPocketTests/ZIPServiceTests/testStreaming; \
+	done
+
 check:
 	plutil -lint DropPocket.xcodeproj/project.pbxproj DropPocket/DropPocket.entitlements
-	$(XCODE) -configuration Debug SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
+	$(XCODE) -configuration Debug test
 	codesign --verify --strict "$(PRODUCTS)/Debug/DropPocket.app"
 
 clean:

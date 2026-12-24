@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Self.testing { return .terminateNow }
         Task {
             let store = shelf.store
+            await store.zip.stop(store)
             while store.savingCopies { try? await Task.sleep(for: .milliseconds(100)) }
             await store.flush()
             if let message = store.storageError {

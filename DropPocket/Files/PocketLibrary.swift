@@ -6,12 +6,14 @@ struct SavedItem: Codable, Sendable {
     let name: String
     let directory: Bool
     let bookmark: FileReference.Bookmark?
+    let archive: ZIPInfo?
 
-    init(id: UUID, file: FileReference) {
+    init(id: UUID, file: FileReference, archive: ZIPInfo? = nil) {
         self.id = id
         name = file.url.lastPathComponent
         directory = file.isDirectory
         bookmark = file.bookmark
+        self.archive = archive
     }
 }
 
@@ -40,7 +42,8 @@ struct PocketManifest: Codable, Sendable {
               focus.map(selected.contains) != false, anchor.map(selected.contains) != false,
               records.allSatisfy({ record in
                   let name = record.name
-                  return !name.isEmpty && name != "." && name != ".." && !name.contains("/")
+                  return (record.archive == nil || (record.bookmark == nil && !record.directory))
+                      && !name.isEmpty && name != "." && name != ".." && !name.contains("/")
                       && !name.contains("\0") && record.bookmark?.lastURL.isFileURL != false
               }) else { throw CocoaError(.fileReadCorruptFile) }
     }
@@ -49,6 +52,28 @@ struct PocketManifest: Codable, Sendable {
 struct LoadedItem: Sendable {
     let id: UUID
     let file: FileReference
+    var archive: ZIPInfo?
+}
+
+// Hold a per-job lock while streaming, without monopolizing the manifest lock.
+final class ZIPStage: Sendable {
+    let id: UUID
+    let folder: URL
+    let output: URL
+    private let fd: Int32
+
+    init(id: UUID, folder: URL, name: String) throws {
+        self.id = id
+        self.folder = folder
+        output = folder.appendingPathComponent(name)
+        fd = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK)
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+        close(fd)
+    }
 }
 
 // All paths used for cleanup are constructed from app-owned IDs. External
@@ -104,6 +129,9 @@ actor PocketLibrary {
         let staging = try directory("Staging")
         for url in try manager.contentsOfDirectory(at: staging, includingPropertiesForKeys: nil)
             where url.pathExtension == "partial" && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil {
+            let lease = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK)
+            guard lease >= 0 else { continue }
+            defer { close(lease) }
             try? manager.removeItem(at: url)
         }
         // A copy may have finished its atomic move just before a crash.
@@ -122,7 +150,9 @@ actor PocketLibrary {
         let files = try manifest.items.map { try resolve($0) }
         lastWrite = data
         loaded = true
-        let refreshed = zip(files, manifest.items).contains { $0.file.bookmark != $1.bookmark }
+        let refreshed = zip(files, manifest.items).contains {
+            $0.file.bookmark != $1.bookmark || $0.file.url.lastPathComponent != $1.name
+        }
         return (manifest, files, originalCount != files.count || refreshed || !manifest.deleting.isEmpty)
     }
 
@@ -169,8 +199,12 @@ actor PocketLibrary {
             }
         } else {
             let parent = try directory("Items").appendingPathComponent(record.id.uuidString)
-            let url = parent.appendingPathComponent(record.name, isDirectory: record.directory)
+            var url = parent.appendingPathComponent(record.name, isDirectory: record.directory)
             let type = try? manager.attributesOfItem(atPath: parent.path)[.type] as? FileAttributeType
+            // A rename may have completed just before the manifest write.
+            if type == .typeDirectory, record.archive != nil, !manager.fileExists(atPath: url.path),
+               let children = try? manager.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil),
+               children.count == 1, children[0].pathExtension == "zip" { url = children[0] }
             if type == .typeDirectory, let copy = FileReference(url, owned: true),
                copy.isDirectory == record.directory {
                 file = copy
@@ -178,7 +212,41 @@ actor PocketLibrary {
                 file = FileReference(unavailable: url, directory: record.directory, bookmark: nil)
             }
         }
-        return LoadedItem(id: record.id, file: file)
+        return LoadedItem(id: record.id, file: file, archive: record.archive)
+    }
+
+    func stageZIP(id: UUID, name: String) throws -> ZIPStage {
+        guard loaded, ZIPPlan.filename(name) == name else { throw CocoaError(.fileWriteInvalidFileName) }
+        let fd = try lock()
+        defer { close(fd) }
+        let folder = try directory("Staging").appendingPathComponent(id.uuidString + ".partial")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        return try ZIPStage(id: id, folder: folder, name: name)
+    }
+
+    func publishZIP(_ stage: ZIPStage, sources: Set<UUID>) throws -> LoadedItem {
+        let fd = try lock()
+        defer { close(fd) }
+        guard try existingManifest() == lastWrite else { throw CocoaError(.fileWriteFileExists) }
+        let parent = try directory("Items").appendingPathComponent(stage.id.uuidString)
+        try manager.moveItem(at: stage.folder, to: parent)
+        guard let file = FileReference(parent.appendingPathComponent(stage.output.lastPathComponent), owned: true)
+        else { throw CocoaError(.fileReadUnknown) }
+        return LoadedItem(id: stage.id, file: file, archive: ZIPInfo(sources: sources))
+    }
+
+    func renameZIP(_ record: SavedItem, to name: String) throws -> FileReference {
+        guard loaded, record.archive != nil, record.bookmark == nil, ZIPPlan.filename(name) == name else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let fd = try lock()
+        defer { close(fd) }
+        let file = try resolve(record).file
+        guard file.matchesSource(), try existingManifest() == lastWrite else { throw ZIPFailure.changed(record.name) }
+        let target = file.url.deletingLastPathComponent().appendingPathComponent(name)
+        if file.url != target { try manager.moveItem(at: file.url, to: target) }
+        guard let result = FileReference(target, owned: true) else { throw CocoaError(.fileReadUnknown) }
+        return result
     }
 
     func importCopy(_ source: FileReference) throws -> LoadedItem {

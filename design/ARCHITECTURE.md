@@ -4,7 +4,7 @@
 
 DropPocket runs as one sandboxed macOS menu bar app. A single panel and a single ordered pocket serve the current task across windows. The project targets macOS 14 with Swift 6. It uses AppKit for native interaction, SwiftUI for presentation and XCTest for tests. The Xcode project, shared scheme and entitlements live in the repository.
 
-## Running system at P3
+## Running system at P4
 
 ```text
 NSApplication (LSUIElement)
@@ -14,7 +14,8 @@ NSApplication (LSUIElement)
        ├─ EdgeController → temporary NSPanel + FileDropView
        └─ ShelfPanel (NSPanel)
             ├─ PocketStore → PocketItem → FileReference + FolderSizer
-            │             └─ PocketLibrary → PocketManifest + owned files
+            │             ├─ PocketLibrary → PocketManifest + owned files
+            │             └─ ZIPController → ZIPPlan → ZIPService
             ├─ NSOpenPanel and PreviewPanel (QLPreviewView)
             └─ FileDropView → NSHostingView<ShelfView>
                  ├─ ReorderGrip → RowReorder
@@ -38,7 +39,7 @@ The last 50 content mutations keep in-memory snapshots of row references, select
 
 ### File presentation
 
-The picker and file drops share the import queue. FolderSizer serializes cancellable directory walks off the main actor. Each row reports logical bytes at measurement time, including hidden files and link sizes. The footer sums rows in the current scope, so overlapping folders and selected children can contribute twice. The ZIP inspection in P4 will compute its own deduplicated scope.
+The picker and file drops share the import queue. FolderSizer serializes cancellable directory walks off the main actor. Each row reports logical bytes at measurement time, including hidden files and link sizes. The footer sums rows in the current scope, so overlapping folders and selected children can contribute twice. ZIPPlan computes the deduplicated input size for compression.
 
 Quick Look generates thumbnails for visible rows with a system icon fallback. The preview panel presents the focused URL in a QLPreviewView. Shelf keyboard shortcuts are local to the panel. Only the opt-in global shortcut registers with the system.
 
@@ -89,7 +90,7 @@ Use Foundation's Application Support URL inside the app container. Locate paths 
 DropPocket/
   manifest.json       schema version, ordered rows, owned file IDs and removal deadlines
   Items/<UUID>/       one completed file or folder per ID, including retained copies
-  Staging/            incomplete imports in <UUID>.partial directories
+  Staging/            incomplete imports and ZIP jobs in <UUID>.partial directories
   .lock               serializes writes and startup cleanup across processes
 ```
 
@@ -109,7 +110,11 @@ Recently Removed records the original position and a seven-day deadline in the m
 4. Persist the verified ZIP alongside its inputs before offering the choice. Closing the prompt or restarting at this point preserves both. Insert the ZIP above the first captured input and select it.
 5. Keep ZIP Only removes just the captured rows. Undo restores their positions and selection while preserving unrelated arrivals and independent exports.
 
-Evaluate ZIPFoundation behind the archive service with Unicode, duplicate names, many tiny files, bounded memory, cancellation and corrupted output. Record test evidence before pinning a package version.
+ZIPController manages one job on the main actor. It retains the request's input references while detached tasks inspect and stream. Collection and selection remain available. An incoming batch completes outside the frozen job. While a keep decision is pending, arrivals extend the undo snapshot so that undoing the ZIP keeps the new rows. Optional ZIP metadata on owned records stores input IDs for repacking and tracks whether an independent copy was saved. P3 records decode without these fields.
+
+ZIPPlan traverses folders in stable order, omits links and Finder metadata and checks read access and cloud availability. Review lists hidden entries, excluded paths, renamed roots and overlaps. Filesystem stamps include device, inode, type, size, modification and change times. Each file opens with `O_NOFOLLOW` and the descriptor must match its inspected stamp. Free-space preflight budgets input bytes, a 1% margin and per-entry header space.
+
+ZIPService isolates ZIPFoundation 0.9.21. It reads 128 KiB chunks with `pread`, reports progress by bytes and verifies the closed output with a new reader. Verification checks entry order, names, types, sizes, streamed lengths and CRCs. It never extracts files to disk. Metadata scales with entry count. Each in-progress ZIP holds a directory lock, allowing independent manifest updates and protecting it from startup cleanup. Cancellation or failure releases the staging directory. PocketLibrary moves a verified result into Items and persists both the result and inputs before the keep prompt.
 
 ## Verification
 

@@ -11,7 +11,17 @@ struct ShelfView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if store.showingRemoved {
+            if store.zip.presentsSheet {
+                HStack {
+                    Image(systemName: "doc.zipper").foregroundStyle(Color.accentColor)
+                    Text(store.zip.title).font(.headline)
+                    Spacer()
+                    Button { store.zip.dismiss(store) } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel("Close")
+                }
+                .frame(height: 46).padding(.horizontal, 16)
+            } else if store.showingRemoved {
                 HStack {
                     Button { store.showingRemoved = false } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("Back to pocket")
@@ -42,6 +52,8 @@ struct ShelfView: View {
             }
             if store.loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.zip.presentsSheet {
+                ZIPView(store: store)
             } else if store.showingRemoved {
                 RemovedView(store: store)
             } else if store.items.isEmpty {
@@ -95,12 +107,15 @@ struct ShelfView: View {
                 }.disabled(store.items.isEmpty || store.savingCopies)
                 Button("Select All", action: store.selectAll).disabled(store.items.isEmpty)
                 Button("Quick Look", action: preview).disabled(store.focusedID == nil)
+                if !store.items.isEmpty { ZIPMenu(store: store) }
                 Divider()
-                Button("Remove Selected", action: store.removeSelected).disabled(store.selected.isEmpty)
+                Button("Remove Selected", action: store.removeSelected)
+                    .disabled(store.selected.isEmpty || !store.selected.isDisjoint(with: store.zip.protectedIDs))
                 Button("Clear Pocket") {
                     if store.localCount == 0 { store.clear() } else { confirmingClear = true }
-                }.disabled(store.items.isEmpty || store.savingCopies)
+                }.disabled(store.items.isEmpty || store.savingCopies || store.zip.active)
                 Button("Recently Removed (\(store.removed.count))") { store.showingRemoved = true }
+                    .disabled(store.zip.active)
                 Divider()
                 Picker("Open at Edge", selection: $controls.edge) {
                     ForEach(ShelfEdge.allCases, id: \.self) { edge in
@@ -158,8 +173,15 @@ struct ShelfView: View {
     private var footer: some View {
         let count = store.selected.count
         let batch = store.delivery()
+        let zip = batch.count == 1 && batch.first?.archive != nil
         return VStack(spacing: 9) {
             HStack {
+                addButton.labelStyle(.iconOnly)
+                Button(action: preview) { Image(systemName: "eye") }
+                    .disabled(store.focusedID == nil)
+                    .accessibilityLabel("Quick Look")
+                    .help("Quick Look (Space)")
+                Spacer()
                 if count == 0 {
                     Text("Total")
                 } else {
@@ -167,26 +189,34 @@ struct ShelfView: View {
                         .buttonStyle(.plain)
                         .help("Clear selection")
                 }
-                Spacer()
                 Text(PocketSize.total(batch).label).monospacedDigit()
             }
             .font(.callout)
             .foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                addButton
-                Button(action: preview) { Image(systemName: "eye") }
-                    .disabled(store.focusedID == nil)
-                    .accessibilityLabel("Quick Look")
-                    .help("Quick Look (Space)")
-                Spacer()
-                Label(count == 0 ? "Drag All (\(batch.count))" : "Drag \(count)", systemImage: "hand.draw")
-                    .font(.callout.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(Color.accentColor, in: Capsule())
-                    .foregroundStyle(.white)
-                    .overlay { DragHandle(store: store) }
-                    .help("Drag copies of \(batch.count) items to another app")
+            if store.zip.active {
+                ZIPProgressView(store: store)
+            } else {
+                HStack(spacing: 6) {
+                    if zip, let item = batch.first {
+                        Button("Preview Contents") { store.zip.preview(item, in: store) }
+                            .controlSize(.small)
+                        Button("Save As…") {
+                            if store.ready(batch) { choose(.export(batch, clearAfterSaving: false)) }
+                        }.disabled(store.savingCopies).controlSize(.small)
+                    } else {
+                        ZIPButton(store: store)
+                    }
+                    Spacer(minLength: 0)
+                    let label = count == 0 ? "Drag All (\(batch.count))" : "Drag \(count)"
+                    Label(zip ? "Drag ZIP" : label, systemImage: "hand.draw")
+                        .font(.callout.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Color.accentColor, in: Capsule())
+                        .foregroundStyle(.white)
+                        .overlay { DragHandle(store: store) }
+                        .help("Drag copies of \(batch.count) items to another app")
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -251,7 +281,8 @@ struct ShelfView: View {
                         Text(item.file.owned ? "Local copy unavailable" : "Access needed")
                             .font(.caption).foregroundStyle(.orange)
                     } else if item.file.owned {
-                        Text("Temporary").font(.caption).foregroundStyle(.secondary)
+                        Text(item.archive?.saved == true ? "Copy saved" : "Temporary")
+                            .font(.caption).foregroundStyle(.secondary)
                     } else if showParent {
                         Text(item.url.deletingLastPathComponent().lastPathComponent)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -276,6 +307,7 @@ struct ShelfView: View {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .disabled(store.zip.protectedIDs.contains(item.id))
             .accessibilityLabel("Remove \(item.name) from pocket")
         }
         .padding(.leading, 4)

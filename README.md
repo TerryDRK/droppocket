@@ -2,7 +2,7 @@
 
 A lightweight floating shelf for collecting, organizing, and sharing files on macOS.
 
-**P3 · Recovery · 0.3.0**
+**P4 · Verified ZIP · 0.4.0**
 
 Click the menu bar pocket and drop files or folders from Finder. You can also choose **Add Files…** (⌘O). DropPocket saves read-only references, row order and selection on this Mac. Removing a row leaves the original file intact. Undo history lasts until you quit.
 
@@ -16,6 +16,14 @@ Click the menu bar pocket and drop files or folders from Finder. You can also ch
 | Keep a local copy | Choose **… → Add Local Copies…** to import independent copies of files or folders. These rows are marked **Temporary**. |
 | Remove | Use × for one row, Delete for the selection or **… → Clear Pocket** for everything. |
 | Undo | Click the curved arrow or press ⌘Z to undo an import, reorder, removal or clear, including the previous selection. |
+
+### Create a ZIP
+
+1. Click **ZIP Selected** or **ZIP All** (⌘J). The arrow beside the button lets you include every row while keeping your selection. You can add more files or change the selection while the captured batch runs.
+2. Review any name changes, overlaps or exclusions. Folder imports skip hidden items by default. **ZIP Options…** can include hidden items for this session. Links and Finder metadata inside folders stay out. If a generated ZIP and its sources are selected together, choose which to include.
+3. Watch compression and verification progress. **Cancel** or Escape stops a running job. A failed job keeps the inputs and offers Retry.
+4. Once verified, use **Edit** to rename the archive. **Keep ZIP Only** replaces just the archived rows. **Keep Both** or closing the prompt keeps the inputs too. Press ⌘Z to undo either choice.
+5. The ZIP is selected for **Drag ZIP**, **Preview Contents** or **Save As…**. Save As writes a separate copy to a chosen folder. Exports survive Undo and Clear.
 
 ### Recover files
 
@@ -45,12 +53,13 @@ make run
 | `make run` | Build and open the Debug app in the menu bar. |
 | `make test` | Run hosted XCTest in a logged-in macOS desktop session. |
 | `make test-relaunch` | Exercise recovery in two successive sandboxed test processes with a shared temporary fixture. |
+| `make test-zip-profile` | Measure ZIP time, peak resident memory and cancellation on a 256 MiB file and 2,000 small files. |
 | `make check` | Lint project and entitlements, run tests with Swift warnings treated as errors and verify the test host signature. |
 | `make clean` | Clean Xcode build products. Previously packaged images remain in `build/`. |
 | `make release` | Build and verify the locally signed Release app. |
 | `make dmg` | Package and verify `build/DropPocket.dmg` for local use. Distribution signing and notarization are pending. |
 
-The shared scheme uses Xcode's synchronized source folders. Add app sources under `DropPocket/` and tests under `DropPocketTests/`. The project has no third-party dependencies at P3.
+The shared scheme uses Xcode's synchronized source folders. Add app sources under `DropPocket/` and tests under `DropPocketTests/`. Swift Package Manager resolves ZIPFoundation 0.9.21 from the shared `Package.resolved` on first build.
 
 ## Design and development
 
