@@ -1,0 +1,242 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		1A0000000000000000000001 /* DropPocket.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DropPocket.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1A0000000000000000000002 /* DropPocketTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DropPocketTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		2A0000000000000000000001 /* DropPocket */ = {isa = PBXFileSystemSynchronizedRootGroup; path = DropPocket; sourceTree = "<group>"; };
+		2A0000000000000000000002 /* DropPocketTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = DropPocketTests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		3A0000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				2A0000000000000000000001 /* DropPocket */,
+				2A0000000000000000000002 /* DropPocketTests */,
+				3A0000000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		3A0000000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000001 /* DropPocket.app */,
+				1A0000000000000000000002 /* DropPocketTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4A0000000000000000000001 /* DropPocket */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A0000000000000000000001;
+			buildPhases = (
+				5A0000000000000000000001 /* Sources */,
+				5A0000000000000000000002 /* Frameworks */,
+				5A0000000000000000000003 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (2A0000000000000000000001 /* DropPocket */);
+			name = DropPocket;
+			productName = DropPocket;
+			productReference = 1A0000000000000000000001 /* DropPocket.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4A0000000000000000000002 /* DropPocketTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A0000000000000000000002;
+			buildPhases = (
+				5A0000000000000000000004 /* Sources */,
+				5A0000000000000000000005 /* Frameworks */,
+				5A0000000000000000000006 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (9A0000000000000000000001 /* PBXTargetDependency */);
+			fileSystemSynchronizedGroups = (2A0000000000000000000002 /* DropPocketTests */);
+			name = DropPocketTests;
+			productName = DropPocketTests;
+			productReference = 1A0000000000000000000002 /* DropPocketTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6A0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					4A0000000000000000000001 = {CreatedOnToolsVersion = 16.0; };
+					4A0000000000000000000002 = {CreatedOnToolsVersion = 16.0; TestTargetID = 4A0000000000000000000001; };
+				};
+			};
+			buildConfigurationList = 7A0000000000000000000003;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = 3A0000000000000000000001;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 3A0000000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4A0000000000000000000001 /* DropPocket */,
+				4A0000000000000000000002 /* DropPocketTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5A0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		5A0000000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5A0000000000000000000002 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		5A0000000000000000000005 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5A0000000000000000000003 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		5A0000000000000000000006 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		9A0000000000000000000001 = {isa = PBXTargetDependency; target = 4A0000000000000000000001 /* DropPocket */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		8A0000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = DropPocket/DropPocket.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.terrydrk.DropPocket;
+			};
+			name = Debug;
+		};
+		8A0000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = DropPocket/DropPocket.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.terrydrk.DropPocket;
+			};
+			name = Release;
+		};
+		8A0000000000000000000021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.terrydrk.DropPocketTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DropPocket.app/Contents/MacOS/DropPocket";
+			};
+			name = Debug;
+		};
+		8A0000000000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.terrydrk.DropPocketTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DropPocket.app/Contents/MacOS/DropPocket";
+			};
+			name = Release;
+		};
+		8A0000000000000000000031 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		8A0000000000000000000032 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7A0000000000000000000001 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8A0000000000000000000011 /* Debug */,
+				8A0000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A0000000000000000000002 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8A0000000000000000000021 /* Debug */,
+				8A0000000000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A0000000000000000000003 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8A0000000000000000000031 /* Debug */,
+				8A0000000000000000000032 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 6A0000000000000000000001 /* Project object */;
+}

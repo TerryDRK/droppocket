@@ -1,0 +1,87 @@
+# DropPocket architecture
+
+[Product design](DROPPOCKET.md) · [Implementation roadmap](ROADMAP.md)
+
+DropPocket runs as one sandboxed macOS menu bar app. A single panel and a single ordered pocket serve the current task across windows. The project targets macOS 14 with Swift 6. It uses AppKit for native interaction, SwiftUI for presentation and XCTest for tests. The Xcode project, shared scheme and entitlements live in the repository.
+
+## Running system at P0
+
+```text
+NSApplication (LSUIElement)
+  └─ AppDelegate
+       ├─ NSStatusItem → toggleShelf
+       └─ ShelfPanel (NSPanel)
+            └─ NSHostingView<ShelfView>
+```
+
+The application retains its delegate for the duration of the event loop. The delegate owns both the status item and the reusable panel. An explicit status click converts the button bounds to global screen coordinates, centers the panel beneath it and clamps the frame to that screen's visible area. This works with displays whose origins are negative. The panel can take keyboard focus while the app remains a menu bar accessory. Escape and Hide Pocket order the panel out. Quit terminates the process.
+
+The current SwiftUI view is an empty state. It owns no files and registers no drag types. The only requested entitlement is App Sandbox. The build uses local ad hoc signing and has no external dependencies. The following sections describe work scheduled after P0.
+
+## Boundaries and ownership
+
+| Area | Owns | Calls |
+| --- | --- | --- |
+| App | App lifetime, menu bar, preferences, composition of services | Native, Shelf, Pocket, Files |
+| Native | Panel, screen coordinates, drag sessions, edge dwell, pasteboard negotiation | Pocket commands and file delivery services |
+| Shelf | Rows, selection controls, progress, prompts, preview and recovery views | Pocket commands and native presentation hooks |
+| Pocket | Ordered items, current selection, focus, undo records, active job and keep decisions | File services through narrow operations |
+| Files | Bookmarks, staged files, manifest, previews, archive inspection and verification | Foundation, Quick Look and the chosen ZIP implementation |
+
+Keep these as folders within one app target. Introduce Swift Package Manager dependencies only after a prototype qualifies them. Keep application logic independent of archive library types.
+
+## Interaction state
+
+Treat presentation, collection and archive work separately. A building archive must allow new drops.
+
+| Concern | States and transitions |
+| --- | --- |
+| Panel | Hidden → visible on click or shortcut. During a supported drag, edge dwell → receiving. Exit before drop restores the prior presentation. Delivery may collapse an unpinned panel to a badge. |
+| Import | Offered → materializing → ready or needs attention. A confirmed duplicate focuses the existing row. A partial copy cannot be delivered. |
+| Delivery | Press → snapshot ready items in pocket order → copy offered → handoff or cancellation. Neither outcome removes rows or confirms an upload. |
+| Archive | Idle → preflight → writing → verifying → awaiting choice → committed. Cancellation and errors retain inputs and discard only the job's incomplete output. |
+
+**Focus policy.** The explicit menu action may make the panel key. Edge entry during an existing drag needs a separate show path that never activates the app or makes the panel key. Prove Finder → panel → Finder with a visible target before adding edge detection. Keep internal reordering on a dedicated handle with its own local pasteboard type. Advertise only copy for file delivery.
+
+**Edge detection.** Start with the pointer's display, right edge and a 250 ms dwell. Cancel dwell on exit, lost payload or display change. Test registered AppKit drag destinations with a narrow edge target before adopting any system-wide monitoring. An inactive target must not intercept normal clicks. Retain menu and shortcut access if edge triggering is disabled or unreliable.
+
+## Model and isolation
+
+- A `PocketItem` has a stable ID, display name, source, readiness and optional byte count. The source is an external bookmark or an app-owned relative path with a content kind. Treat display names as labels only. Detect repeated references using file identity when available.
+- An observable `PocketStore` on the main actor owns ordered rows, selected IDs and a focused ID. Selection is always a subset of visible IDs. Derive delivery order by filtering rows, never by iterating a set. Reordering and removing rows leave originals alone.
+- Represent a ZIP request as an immutable snapshot of its job ID, input IDs, order, source handles and original selection. Record source IDs on generated archives to detect repacking. Keep live selection separate from the snapshot.
+- Resolve bookmarks, copy, inspect and compress away from the main actor. Pass immutable inputs to workers. Send progress and results back with the job ID. Ignore obsolete callbacks. Serialize manifest writes and keep blocking archive work off that writer.
+- Start with one archive job. Allow collection and selection changes during the job. Hold input resources until completion. Defer destructive edits to active inputs or offer cancellation. Undo records refer to stable IDs, previous positions and selection so later arrivals survive.
+
+## File lifetime and recovery
+
+Use Foundation's Application Support URL inside the app container. Locate paths relative to a single owned root.
+
+```text
+DropPocket/
+  manifest.json       schema version, ordered rows, owned file IDs and removal deadlines
+  Items/              finished imports
+  Archives/           verified ZIPs
+  RecentlyRemoved/    retained local copies
+  Staging/            incomplete jobs, one directory per job ID
+```
+
+Put disposable thumbnails in Caches. Never resolve a user path as a cleanup target. Acquire security-scoped access for the smallest useful interval and balance each successful start with a stop. On relaunch, refresh stale bookmarks when possible. Preserve inaccessible rows with Locate and Remove. Add user-selected file access in P1 and bookmark entitlements in P3 as needed.
+
+Commit the versioned Codable manifest atomically. Finish writing new content before publishing a reference to it. For moves between owned directories, use stable file IDs so startup can reconcile a move interrupted before the manifest commit. Preserve unrecognized complete files for recovery. On unreadable or newer manifests, surface the issue and avoid replacing saved state with an empty pocket.
+
+Removal drops external references from view and retains owned files for seven days by default. Undo restores the same IDs, order and selection. Never expire visible items or purge active transfers. Keep generated files available after a drag because a browser may read them later. Save As writes an independent copy, outside undo and cleanup.
+
+## Archive transaction
+
+1. Capture scope at click time. Resolve permissions and availability, check space, detect overlaps, handle hidden files and links, and allocate stable root names. Ask before reducing the scope. Never traverse links outside the selected tree.
+2. Stream entries into a job-specific staging file. Report processed bytes, check cancellation between chunks and stop if a source changes.
+3. Close and reopen the archive. Compare expected paths, sizes and entry integrity before publishing. A failed check leaves all inputs in place.
+4. Persist the verified ZIP alongside its inputs before offering the choice. Closing the prompt or restarting at this point preserves both. Insert the ZIP above the first captured input and select it.
+5. Keep ZIP Only removes just the captured rows. Undo restores their positions and selection while preserving unrelated arrivals and independent exports.
+
+Evaluate ZIPFoundation behind the archive service with Unicode, duplicate names, many tiny files, bounded memory, cancellation and corrupted output. Record test evidence before pinning a package version.
+
+## Verification
+
+Use hosted XCTest for the status item, panel and store. Test filesystem operations under unique temporary roots with synthetic fixtures. Exercise manifest interruptions at publication boundaries and inject cancellation and failed verification. Real pointer drags, focus changes, Spaces, second displays and browser upload timing need hands-on checks. Track those separately in the [roadmap](ROADMAP.md).
