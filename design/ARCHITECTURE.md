@@ -4,7 +4,7 @@
 
 DropPocket runs as one sandboxed macOS menu bar app. A single panel and a single ordered pocket serve the current task across windows. The project targets macOS 14 with Swift 6. It uses AppKit for native interaction, SwiftUI for presentation and XCTest for tests. The Xcode project, shared scheme and entitlements live in the repository.
 
-## Running system at P2
+## Running system at P3
 
 ```text
 NSApplication (LSUIElement)
@@ -14,6 +14,7 @@ NSApplication (LSUIElement)
        ├─ EdgeController → temporary NSPanel + FileDropView
        └─ ShelfPanel (NSPanel)
             ├─ PocketStore → PocketItem → FileReference + FolderSizer
+            │             └─ PocketLibrary → PocketManifest + owned files
             ├─ NSOpenPanel and PreviewPanel (QLPreviewView)
             └─ FileDropView → NSHostingView<ShelfView>
                  ├─ ReorderGrip → RowReorder
@@ -23,7 +24,7 @@ NSApplication (LSUIElement)
 
 The application retains its delegate for the duration of the event loop. The delegate owns both the status item and the reusable panel. An explicit status click converts the button bounds to global screen coordinates, centers the panel beneath it and clamps the frame to that screen's visible area. This works with displays whose origins are negative. The panel can take keyboard focus while the app remains a menu bar accessory. Escape and Hide Pocket order the panel out. Quit terminates the process.
 
-The sandbox grants read-only access to user-selected files. On a drop, FileDropView reads file URLs, filters out unsupported items and rejects move-only or in-app sources. PocketStore queues batches in arrival order. FileReference checks readability and filesystem identity off the main actor. It holds successful security scopes until the last reference is released. The session keeps no permanent file copies or bookmarks. Repeated device and inode pairs highlight existing rows. Separate files with the same name show parent labels.
+The sandbox allows read and write access to user-selected locations for export. DropPocket creates read-only app-scoped bookmarks for Finder inputs. FileDropView reads file URLs, filters out unsupported items and rejects move-only or in-app sources. PocketStore queues batches in arrival order. FileReference inspects inputs off the main actor and balances each successful scope when the last reference is released. Repeated volume and inode pairs highlight existing rows. Separate files with the same name show parent labels.
 
 Row and batch drag handles supply one NSURL writer per item, advertise copy only outside this app and keep the batch alive for the session. The destination owns any actual copy. Ending a drag leaves the pocket unchanged.
 
@@ -33,7 +34,7 @@ Click selection commits on mouse-up. A drag that passes the movement threshold c
 
 The grip starts a local move session containing only a private row type. The shelf verifies the in-process dragging source, projects the pointer into the scrollable list and maps it to a slot between rows. Removing a row shifts slots after that row by one. The store commits once on drop. Cancelling, hovering and dropping back in the same slot leave the undo history unchanged.
 
-The last 50 content mutations keep in-memory snapshots of row references, selection, focus and range anchor. This retains access to recently removed items without copying file contents. Each import batch uses one undo step. Metadata completion and selection changes do not consume steps. Persistent recovery is planned for P3.
+The last 50 content mutations keep in-memory snapshots of row references, selection, focus, range anchor and removal records. Each import batch uses one undo step. Metadata completion and selection changes do not consume steps. Only the current state survives quit. Purging a copy also removes its ID from all undo snapshots.
 
 ### File presentation
 
@@ -74,7 +75,7 @@ The desktop test driver produced pasteboard changes without global mouse events.
 
 ## Model and isolation
 
-- A `PocketItem` has a stable ID, display name, source, readiness and optional byte count. P2 holds a live external reference. P3 will persist an external bookmark or an app-owned relative path with a content kind. Treat display names as labels only. Detect repeated references using file identity when available.
+- A `PocketItem` has a stable ID, display name, source, readiness and optional byte count. A saved row records an external bookmark or an owned UUID with a validated filename and directory flag. Detect repeated references using file identity when available.
 - An observable `PocketStore` on the main actor owns ordered rows, selected IDs and a focused ID. Selection is always a subset of visible IDs. Derive delivery order by filtering rows, never by iterating a set. Reordering and removing rows leave originals alone.
 - Represent a ZIP request as an immutable snapshot of its job ID, input IDs, order, source handles and original selection. Record source IDs on generated archives to detect repacking. Keep live selection separate from the snapshot.
 - Resolve bookmarks, copy, inspect and compress away from the main actor. Pass immutable inputs to workers. Send progress and results back with the job ID. Ignore obsolete callbacks. Serialize manifest writes and keep blocking archive work off that writer.
@@ -87,17 +88,18 @@ Use Foundation's Application Support URL inside the app container. Locate paths 
 ```text
 DropPocket/
   manifest.json       schema version, ordered rows, owned file IDs and removal deadlines
-  Items/              finished imports
-  Archives/           verified ZIPs
-  RecentlyRemoved/    retained local copies
-  Staging/            incomplete jobs, one directory per job ID
+  Items/<UUID>/       one completed file or folder per ID, including retained copies
+  Staging/            incomplete imports in <UUID>.partial directories
+  .lock               serializes writes and startup cleanup across processes
 ```
 
-Put disposable thumbnails in Caches. Never resolve a user path as a cleanup target. Acquire security-scoped access for the smallest useful interval and balance each successful start with a stop. On relaunch, refresh stale bookmarks when possible. Preserve inaccessible rows with Locate and Remove. P1 requests user-selected read-only access. Add bookmark entitlements in P3 as needed.
+Resolve bookmarks without prompting or mounting a volume. Verify filesystem identity before accepting a resolved URL. Refresh stale bookmarks when possible. Preserve inaccessible rows for Locate or Remove, and retry on shelf opening and volume changes. A missing bookmark never authorizes reopening by filename. Quick Look thumbnails are disposable.
 
-Commit the versioned Codable manifest atomically. Finish writing new content before publishing a reference to it. For moves between owned directories, use stable file IDs so startup can reconcile a move interrupted before the manifest commit. Preserve unrecognized complete files for recovery. On unreadable or newer manifests, surface the issue and avoid replacing saved state with an empty pocket.
+PocketStore coalesces changes and sends snapshots in order to the PocketLibrary actor. PocketLibrary checks for concurrent changes before atomically replacing the versioned Codable manifest. Normal quit drains queued imports, exports and writes. An unreadable or newer manifest puts the shelf in a temporary session and blocks writes to the library.
 
-Removal drops external references from view and retains owned files for seven days by default. Undo restores the same IDs, order and selection. Never expire visible items or purge active transfers. Keep generated files available after a drag because a browser may read them later. Save As writes an independent copy, outside undo and cleanup.
+Add Local Copies finishes a staged copy before moving its directory into Items. Startup discards only recognized partial imports. A completed UUID directory with a single valid entry can be recovered if publication was interrupted. Unrecognized data stays untouched.
+
+Recently Removed records the original position and a seven-day deadline in the manifest. The underlying file keeps its path so a browser can keep reading after a drag. Expiry runs on startup, shelf opening and hourly. Visible items and active transfers are protected. Early deletion requires confirmation. Deletion IDs are committed before files are removed, allowing interrupted cleanup to resume. Cleanup uses only app-owned UUIDs. Save a Copy stages an independent export in the chosen folder, preserving existing names and keeping exports outside Undo and cleanup.
 
 ## Archive transaction
 

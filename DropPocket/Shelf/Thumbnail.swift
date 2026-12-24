@@ -8,7 +8,9 @@ struct Thumbnail: View {
 
     var body: some View {
         Group {
-            if let image {
+            if !item.file.available {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            } else if let image {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
                 Image(systemName: item.file.isDirectory ? "folder.fill" : "doc.fill")
@@ -17,7 +19,9 @@ struct Thumbnail: View {
         }
         .frame(width: 28, height: 28)
         .accessibilityHidden(true)
-        .task(id: item.id) {
+        .task(id: ObjectIdentifier(item)) {
+            image = nil
+            guard item.file.available else { return }
             let request = QLThumbnailGenerator.Request(
                 fileAt: item.url, size: CGSize(width: 32, height: 32),
                 scale: scale, representationTypes: .all

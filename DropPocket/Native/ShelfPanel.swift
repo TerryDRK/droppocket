@@ -7,13 +7,14 @@ final class ShelfPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    let store = PocketStore()
+    let store: PocketStore
     let controls = ShelfControls()
     private(set) var preview: PreviewPanel?
     private(set) var picker: NSOpenPanel?
     private(set) lazy var target = FileDropView(store: store)
 
-    init() {
+    init(store: PocketStore = PocketStore()) {
+        self.store = store
         super.init(
             contentRect: NSRect(origin: .zero, size: ShelfPlacement.size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -33,7 +34,7 @@ final class ShelfPanel: NSPanel {
         target.registerForDraggedTypes([.fileURL, RowReorder.type])
         let view = ShelfView(
             store: store, controls: controls, reorder: target.reorder,
-            addFiles: { [weak self] in self?.chooseFiles() },
+            choose: { [weak self] purpose in self?.chooseFiles(purpose) },
             preview: { [weak self] in self?.togglePreview() },
             dismiss: { [weak self] in self?.orderOut(nil) }
         )
@@ -57,7 +58,20 @@ final class ShelfPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    func chooseFiles() {
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        let opening = !isVisible && place != .out
+        super.order(place, relativeTo: otherWin)
+        if opening {
+            store.purgeExpired()
+            Task { await store.refreshAccess() }
+        }
+    }
+
+    enum Choice {
+        case add, local, locate(PocketItem), export([PocketItem], clearAfterSaving: Bool)
+    }
+
+    func chooseFiles(_ purpose: Choice = .add) {
         if let picker {
             picker.makeKeyAndOrderFront(nil)
             return
@@ -69,13 +83,44 @@ final class ShelfPanel: NSPanel {
         dialog.canChooseDirectories = true
         dialog.allowsMultipleSelection = true
         dialog.resolvesAliases = false
-        dialog.prompt = "Add"
+        switch purpose {
+        case .add:
+            dialog.prompt = "Add"
+        case .local:
+            dialog.prompt = "Add Copies"
+            dialog.message = "Copy into DropPocket storage. Originals stay in Finder."
+        case .locate(let item):
+            dialog.prompt = "Locate"
+            dialog.message = "Choose the original or a replacement for “\(item.name)”."
+            dialog.allowsMultipleSelection = false
+            dialog.canChooseDirectories = item.file.isDirectory
+            dialog.canChooseFiles = !item.file.isDirectory
+        case .export(let batch, _):
+            dialog.prompt = "Save Here"
+            let copies = batch.count == 1 ? "an independent copy" : "\(batch.count) independent copies"
+            dialog.message = "Choose a folder for \(copies). Existing files will be kept."
+            dialog.canChooseFiles = false
+            dialog.allowsMultipleSelection = false
+            dialog.canCreateDirectories = true
+        }
         dialog.level = .modalPanel
         NSApp.activate()
         dialog.begin { [weak self] response in
             guard let self, let picker else { return }
-            if response == .OK { store.receive(picker.urls) }
             self.picker = nil
+            if response == .OK, let url = picker.urls.first {
+                switch purpose {
+                case .add: store.receive(picker.urls)
+                case .local: store.receive(picker.urls, asCopies: true)
+                case .locate(let item): Task { await store.locate(item.id, at: url) }
+                case .export(let batch, let clear):
+                    Task {
+                        if await store.saveCopies(batch, to: url), clear {
+                            store.removeExported(batch)
+                        }
+                    }
+                }
+            }
             if isVisible { makeKeyAndOrderFront(nil) }
         }
     }
@@ -85,7 +130,7 @@ final class ShelfPanel: NSPanel {
             preview.close()
             return
         }
-        guard let item = store.focusedItem else { return }
+        guard let item = store.focusedItem, store.ready([item]) else { return }
         preview = PreviewPanel(item: item, near: self)
         preview?.makeKeyAndOrderFront(nil)
     }
@@ -99,6 +144,8 @@ final class ShelfPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         if let preview, preview.isVisible {
             preview.close()
+        } else if store.showingRemoved {
+            store.showingRemoved = false
         } else {
             orderOut(nil)
         }
@@ -116,12 +163,19 @@ final class ShelfPanel: NSPanel {
     // Only the key shelf handles these commands. No global key listener.
     private func handleShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, picker == nil else { return false }
+        if store.showingRemoved {
+            if Int(event.keyCode) == kVK_Escape { cancelOperation(nil) }
+            return Int(event.keyCode) == kVK_Escape
+        }
         let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
         if flags == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "a": store.selectAll()
             case "z": store.undo()
             case "o": chooseFiles()
+            case "s":
+                let batch = store.delivery()
+                if store.ready(batch) { chooseFiles(.export(batch, clearAfterSaving: false)) }
             default: return false
             }
             return true

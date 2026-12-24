@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 final class PocketItem: Identifiable {
-    let id = UUID()
+    let id: UUID
     let file: FileReference
     var url: URL { file.url }
     var name: String { url.lastPathComponent }
@@ -12,13 +12,16 @@ final class PocketItem: Identifiable {
     private(set) var measuring = false
     @ObservationIgnored private var measurement: Task<Void, Never>?
 
-    init(file: FileReference) {
+    var saved: SavedItem { SavedItem(id: id, file: file) }
+
+    init(id: UUID = UUID(), file: FileReference) {
+        self.id = id
         self.file = file
         bytes = file.bytes
     }
 
     func measureIfNeeded() {
-        guard file.isDirectory, bytes == nil, !measuring else { return }
+        guard file.available, file.isDirectory, bytes == nil, !measuring else { return }
         measuring = true
         measurement = Task { [weak self, file] in
             let count = await FolderSizer.shared.measure(file)
@@ -43,9 +46,25 @@ final class PocketStore {
         var selected: Set<UUID> = []
         var focus: UUID?
         var anchor: UUID?
+        var removed: [Removal] = []
     }
 
-    private var state = Snapshot()
+    private var state = Snapshot() {
+        didSet { scheduleSave() }
+    }
+    private let library: PocketLibrary?
+    @ObservationIgnored private var writer: Task<Void, Never>?
+    @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var deleting = Set<UUID>()
+    private(set) var storageError: String?
+    private(set) var loading = false
+    private(set) var readFailed = false
+    private(set) var savingCopies = false
+    var removed: [Removal] { state.removed }
+    var localCount: Int { items.filter { $0.file.owned }.count }
+    var transferring: Bool { delivering || savingCopies }
+    var showingRemoved = false
+
     private var history: [Snapshot] = []
     var items: [PocketItem] { state.items }
     var selected: Set<UUID> { state.selected }
@@ -57,18 +76,34 @@ final class PocketStore {
     private var batches = 0
     var importing: Bool { batches > 0 }
     var receiving = false
-    @ObservationIgnored var delivering = false
+    var delivering = false
     @ObservationIgnored private var pending: Task<Void, Never>?
+
+    init(library: PocketLibrary? = nil) {
+        self.library = library
+        if let library {
+            loading = true
+            pending = Task { await open(library) }
+        }
+    }
 
     // Preserve the order of separate drops even if the first volume is slow.
     @discardableResult
-    func receive(_ urls: [URL], rejected: Int = 0) -> Task<Void, Never> {
+    func receive(_ urls: [URL], rejected: Int = 0, asCopies: Bool = false) -> Task<Void, Never> {
         let previous = pending
         batches += 1
         let task = Task {
             await previous?.value
-            let files = await FileReference.inspect(urls)
-            apply(files, rejected: rejected + urls.count - files.count)
+            let sources = await inspect(urls, asCopies: asCopies)
+            var results: [LoadedItem] = []
+            for source in sources {
+                if asCopies {
+                    if let copy = try? await library?.importCopy(source) { results.append(copy) }
+                } else {
+                    results.append(LoadedItem(id: UUID(), file: source))
+                }
+            }
+            apply(results, rejected: rejected + urls.count - results.count, asCopies: asCopies)
         }
         pending = task
         return task
@@ -78,20 +113,27 @@ final class PocketStore {
         await pending?.value
     }
 
-    private func apply(_ files: [FileReference], rejected: Int) {
-        var existing = Dictionary(uniqueKeysWithValues: items.map { ($0.file.identity, $0.id) })
+    private func inspect(_ urls: [URL], asCopies: Bool = false) async -> [FileReference] {
+        if let library, !asCopies { return await library.references(urls) }
+        return await FileReference.inspect(urls)
+    }
+
+    private func apply(_ files: [LoadedItem], rejected: Int, asCopies: Bool) {
+        var existing = Dictionary(items.map { ($0.file.identity, $0.id) }, uniquingKeysWith: { a, _ in a })
         var additions: [PocketItem] = []
         repeated.removeAll()
-        for file in files {
+        for result in files {
+            let file = result.file
             if let id = existing[file.identity] {
                 repeated.insert(id)
             } else {
-                let item = PocketItem(file: file)
+                let item = PocketItem(id: result.id, file: file)
                 additions.append(item)
                 existing[file.identity] = item.id
             }
         }
         if !additions.isEmpty {
+            showingRemoved = false
             recordChange()
             state.items.append(contentsOf: additions)
             for item in additions { item.measureIfNeeded() }
@@ -101,8 +143,12 @@ final class PocketStore {
         if !repeated.isEmpty {
             messages.append("\(repeated.count) already in pocket")
         }
+        if library != nil && additions.contains(where: { !$0.file.owned && $0.file.bookmark?.data == nil }) {
+            messages.append("Some items may need Locate after reopening.")
+        }
         if rejected > 0 {
-            messages.append("\(rejected) skipped. Drop readable local files or folders.")
+            messages.append(asCopies ? "\(rejected) couldn’t be copied. Check access and free space." :
+                                "\(rejected) skipped. Drop readable local files or folders.")
         }
         notice = messages.isEmpty ? nil : messages.joined(separator: " · ")
         batches -= 1
@@ -160,11 +206,18 @@ final class PocketStore {
     func remove(_ id: UUID) { remove(ids: [id]) }
     func removeSelected() { remove(ids: selected) }
     func clear() { remove(ids: Set(items.map(\.id))) }
+    func removeExported(_ batch: [PocketItem]) {
+        let ids = Set(batch.map(ObjectIdentifier.init))
+        remove(ids: Set(items.filter { ids.contains(ObjectIdentifier($0)) }.map(\.id)))
+    }
 
     private func remove(ids: Set<UUID>) {
         guard !ids.isEmpty, items.contains(where: { ids.contains($0.id) }) else { return }
         recordChange()
-        for item in items where ids.contains(item.id) { item.stopMeasuring() }
+        for (position, item) in items.enumerated() where ids.contains(item.id) {
+            item.stopMeasuring()
+            if item.file.owned { state.removed.append(removal(for: item, position: position)) }
+        }
         state.items.removeAll { ids.contains($0.id) }
         state.selected.subtract(ids)
         if let focus = state.focus, ids.contains(focus) {
@@ -181,9 +234,18 @@ final class PocketStore {
     }
 
     func undo() {
-        guard let previous = history.popLast() else { return }
+        guard var previous = history.popLast() else { return }
         let restoring = Set(previous.items.map(\.id))
-        for item in items where !restoring.contains(item.id) { item.stopMeasuring() }
+        let retired = Set(previous.removed.map(\.id))
+        for (position, item) in items.enumerated() where !restoring.contains(item.id) {
+            item.stopMeasuring()
+            if item.file.owned && !retired.contains(item.id) {
+                previous.removed.append(removal(for: item, position: position))
+            }
+        }
+        // Undoing earlier edits must not discard a later import's recovery record.
+        previous.removed += removed.filter { !restoring.contains($0.id) && !retired.contains($0.id) }
+        showingRemoved = false
         state = previous
         for item in items { item.measureIfNeeded() }
         dismissNotice()
@@ -192,5 +254,155 @@ final class PocketStore {
     func dismissNotice() {
         notice = nil
         repeated.removeAll()
+    }
+}
+
+extension PocketStore {
+    private func open(_ library: PocketLibrary) async {
+        defer { loading = false }
+        do {
+            let (manifest, loaded, needsSave) = try await library.load()
+            let rows = loaded.map { PocketItem(id: $0.id, file: $0.file) }
+            state = Snapshot(items: rows, selected: manifest.selected, focus: manifest.focus,
+                             anchor: manifest.anchor, removed: manifest.removed)
+            deleting = manifest.deleting
+            for row in rows { row.measureIfNeeded() }
+            loading = false
+            purgeExpired()
+            if needsSave { scheduleSave() }
+        } catch {
+            readFailed = true
+            storageError = "Saved pocket could not be opened. This session is temporary. Saved data was left intact."
+        }
+    }
+
+    private func scheduleSave() {
+        guard let library, !loading, !readFailed else { return }
+        dirty = true
+        guard writer == nil else { return }
+        writer = Task {
+            while dirty {
+                dirty = false
+                let manifest = PocketManifest(
+                    items: items.map(\.saved), selected: selected, focus: focusedID, anchor: state.anchor,
+                    removed: removed, deleting: deleting
+                )
+                do {
+                    try await library.save(manifest)
+                    deleting.subtract(manifest.deleting)
+                    storageError = nil
+                } catch {
+                    storageError = "Could not save changes. Check storage and try again."
+                }
+            }
+            writer = nil
+        }
+    }
+
+    func retrySave() { scheduleSave() }
+
+    func flush() async {
+        await pending?.value
+        await writer?.value
+    }
+
+    func locate(_ id: UUID, at url: URL) async {
+        guard let item = items.first(where: { $0.id == id }), !item.file.owned else { return }
+        guard let file = await inspect([url]).first,
+              file.isDirectory == item.file.isDirectory else {
+            notice = "Choose a readable replacement of the same type."
+            return
+        }
+        guard !items.contains(where: { $0.id != id && $0.file.identity == file.identity }) else {
+            notice = "That item is already in the pocket."
+            return
+        }
+        guard let index = items.firstIndex(where: { $0 === item }) else { return }
+        recordChange()
+        replace(at: index, with: file)
+        notice = file.bookmark?.data == nil && library != nil ? "Access may be needed again after reopening." : nil
+    }
+
+    private func replace(at index: Int, with file: FileReference) {
+        let old = state.items[index]
+        old.stopMeasuring()
+        let next = PocketItem(id: old.id, file: file)
+        state.items[index] = next
+        next.measureIfNeeded()
+    }
+
+    func refreshAccess() async {
+        guard let library, !loading, !readFailed else { return }
+        for item in items {
+            guard let result = try? await library.resolve(item.saved, current: item.file),
+                  let index = items.firstIndex(where: { $0 === item }) else { continue }
+            let file = result.file
+            if item.file.available != file.available || file.url != item.url ||
+                file.bytes != item.file.bytes || file.bookmark != item.file.bookmark {
+                replace(at: index, with: file)
+            }
+        }
+    }
+
+    func ready(_ batch: [PocketItem]) -> Bool {
+        guard batch.allSatisfy({ $0.file.matchesSource() }) else {
+            notice = "An item is unavailable. Locate or remove it before continuing."
+            Task { await refreshAccess() }
+            return false
+        }
+        return !batch.isEmpty
+    }
+
+    func saveCopies(_ batch: [PocketItem], to folder: URL) async -> Bool {
+        guard !savingCopies, ready(batch) else { return false }
+        savingCopies = true
+        defer { savingCopies = false }
+        let saved = await PocketLibrary.export(batch.map(\.file), to: folder, excluding: library?.root)
+        notice = saved == batch.count ? "Saved \(saved) to \(folder.lastPathComponent)." :
+            "Saved \(saved) of \(batch.count). Check access and free space."
+        return saved == batch.count
+    }
+
+    private func removal(for item: PocketItem, position: Int) -> Removal {
+        Removal(item: item.saved, position: position, expires: Date().addingTimeInterval(7 * 86_400))
+    }
+
+    func restore(_ id: UUID) async {
+        guard let library, let entry = removed.first(where: { $0.id == id }),
+              let restored = try? await library.resolve(entry.item), restored.file.available else {
+            notice = "This local copy is unavailable."
+            return
+        }
+        guard removed.contains(where: { $0.id == id }) else { return }
+        recordChange()
+        let item = PocketItem(id: id, file: restored.file)
+        state.removed.removeAll { $0.id == id }
+        state.items.insert(item, at: min(entry.position, state.items.count))
+        item.measureIfNeeded()
+        select(id)
+        showingRemoved = false
+        dismissNotice()
+    }
+
+    func purgeExpired(now: Date = Date()) {
+        purge(Set(removed.filter { $0.expires <= now }.map(\.id)))
+    }
+
+    func deleteLocalCopy(_ id: UUID) { purge([id]) }
+
+    private func purge(_ requested: Set<UUID>) {
+        guard !transferring else { return }
+        let ids = requested.intersection(removed.map(\.id)).subtracting(items.map(\.id))
+        guard !ids.isEmpty else { return }
+        // A later Undo must never resurrect deleted content.
+        for i in history.indices {
+            history[i].items.removeAll { ids.contains($0.id) }
+            history[i].removed.removeAll { ids.contains($0.id) }
+            history[i].selected.subtract(ids)
+            if let id = history[i].focus, ids.contains(id) { history[i].focus = nil }
+            if let id = history[i].anchor, ids.contains(id) { history[i].anchor = nil }
+        }
+        deleting.formUnion(ids)
+        state.removed.removeAll { ids.contains($0.id) }
     }
 }

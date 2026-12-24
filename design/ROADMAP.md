@@ -49,9 +49,13 @@ The first milestone is a reliable Finder round trip. P0 establishes the shell, P
 
 ## P3 · Recovery · v0.3.0
 
-- [ ] P3.1 Resolve security-scoped bookmarks across restart, rename and disconnection. Balance access and retain inaccessible rows for Locate or Remove.
-- [ ] P3.2 Write a versioned atomic manifest. Exercise interrupted commits, malformed state and owned staging cleanup.
-- [ ] P3.3 Implement Save a Copy, Recently Removed, seven-day expiry and restore. Protect visible items and active transfers. Use synthetic owned files for tests.
+- [x] P3.1 Resolve security-scoped bookmarks across restart, rename and disconnection. Balance access and retain inaccessible rows for Locate or Remove.
+- [x] P3.2 Write a versioned atomic manifest. Exercise interrupted commits, malformed state and owned staging cleanup.
+- [x] P3.3 Implement Save a Copy, Recently Removed, seven-day expiry and restore. Protect visible items and active transfers. Use synthetic owned files for tests.
+
+**Hosted verification · 2026-12-24.** RecoveryTests exercises same-name replacement, selection, failed reads, conflicting writes, interrupted publication and deletion, expiry with a simulated clock, transfer protection, folder export, collisions and early deletion. The hosted panel renders a missing source, a temporary row and a removal with its deadline. `make test-relaunch` uses two sandboxed processes to reopen a renamed file, relink a missing reference and restore a removed copy after deleting its source.
+
+**Volume check.** On macOS 27.2.1 a separate sandbox test imported a file from a temporary read-only APFS disk image. After eject, a fresh host kept the unavailable row and bookmark. After remount, another host reopened the row and read the original bytes. The mount point was inside the test container. A Finder-granted file on a physical external drive remains a hands-on check.
 
 **Exit check.** Restart with a missing source and a removed local copy. Relink one and recover the other with order and originals preserved.
 

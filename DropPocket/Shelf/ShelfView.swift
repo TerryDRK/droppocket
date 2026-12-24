@@ -4,13 +4,31 @@ struct ShelfView: View {
     let store: PocketStore
     @Bindable var controls: ShelfControls
     let reorder: RowReorder
-    let addFiles: () -> Void
+    let choose: (ShelfPanel.Choice) -> Void
+    @State private var confirmingClear = false
     let preview: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if store.showingRemoved {
+                HStack {
+                    Button { store.showingRemoved = false } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Back to pocket")
+                    Text("Recently Removed").font(.headline)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 46)
+            } else {
+                header
+            }
+            if let error = store.storageError {
+                HStack {
+                    Text(error).font(.caption).foregroundStyle(.orange)
+                    if !store.readFailed { Button("Retry", action: store.retrySave) }
+                }.padding(.horizontal, 14).padding(.bottom, 6)
+            }
             if let notice = store.notice {
                 HStack {
                     Text(notice).font(.caption).lineLimit(2)
@@ -22,12 +40,24 @@ struct ShelfView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
             }
-            if store.items.isEmpty {
+            if store.loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.showingRemoved {
+                RemovedView(store: store)
+            } else if store.items.isEmpty {
                 empty
             } else {
                 rows
                 footer
             }
+        }
+        .alert("Clear Pocket?", isPresented: $confirmingClear) {
+            Button("Save Copies…") { choose(.export(store.items, clearAfterSaving: true)) }
+            Button("Clear Pocket", role: .destructive, action: store.clear)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let copies = store.localCount == 1 ? "1 temporary copy" : "\(store.localCount) temporary copies"
+            Text("\(copies) will be recoverable for 7 days. Originals stay in Finder.")
         }
         .padding(.bottom, 12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
@@ -43,7 +73,7 @@ struct ShelfView: View {
         HStack(spacing: 10) {
             Image(.dropPocketMark).foregroundStyle(Color.accentColor)
             Text("DropPocket").font(.headline)
-            if store.importing { ProgressView().controlSize(.small) }
+            if store.importing || store.savingCopies { ProgressView().controlSize(.small) }
             Spacer()
             if store.receiving {
                 Text("Release to add").foregroundStyle(Color.accentColor)
@@ -57,12 +87,20 @@ struct ShelfView: View {
                 .help("Undo (⌘Z)")
                 .accessibilityLabel("Undo")
             Menu {
-                Button("Add Files…", action: addFiles)
+                Button("Add Files…") { choose(.add) }
+                Button("Add Local Copies…") { choose(.local) }.disabled(store.readFailed || store.loading)
+                Button(store.delivery().count > 1 ? "Save Copies…" : "Save a Copy…") {
+                    let batch = store.delivery()
+                    if store.ready(batch) { choose(.export(batch, clearAfterSaving: false)) }
+                }.disabled(store.items.isEmpty || store.savingCopies)
                 Button("Select All", action: store.selectAll).disabled(store.items.isEmpty)
                 Button("Quick Look", action: preview).disabled(store.focusedID == nil)
                 Divider()
                 Button("Remove Selected", action: store.removeSelected).disabled(store.selected.isEmpty)
-                Button("Clear Pocket", action: store.clear).disabled(store.items.isEmpty)
+                Button("Clear Pocket") {
+                    if store.localCount == 0 { store.clear() } else { confirmingClear = true }
+                }.disabled(store.items.isEmpty || store.savingCopies)
+                Button("Recently Removed (\(store.removed.count))") { store.showingRemoved = true }
                 Divider()
                 Picker("Open at Edge", selection: $controls.edge) {
                     ForEach(ShelfEdge.allCases, id: \.self) { edge in
@@ -97,6 +135,10 @@ struct ShelfView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             addButton.padding(.top, 6)
+            if !store.removed.isEmpty {
+                Button("Recently Removed (\(store.removed.count))") { store.showingRemoved = true }
+                    .buttonStyle(.link)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
@@ -109,7 +151,7 @@ struct ShelfView: View {
     }
 
     private var addButton: some View {
-        Button(action: addFiles) { Label("Add Files…", systemImage: "plus") }
+        Button { choose(.add) } label: { Label("Add Files…", systemImage: "plus") }
             .help("Choose files or folders (⌘O)")
     }
 
@@ -205,14 +247,21 @@ struct ShelfView: View {
                 Thumbnail(item: item)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
-                    if showParent {
+                    if !item.file.available {
+                        Text(item.file.owned ? "Local copy unavailable" : "Access needed")
+                            .font(.caption).foregroundStyle(.orange)
+                    } else if item.file.owned {
+                        Text("Temporary").font(.caption).foregroundStyle(.secondary)
+                    } else if showParent {
                         Text(item.url.deletingLastPathComponent().lastPathComponent)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
-                Text(PocketSize.total([item]).label)
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                if item.file.available {
+                    Text(PocketSize.total([item]).label)
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }
             }
             .frame(height: RowReorder.pitch)
             .overlay { DragHandle(store: store, row: item.id) }
@@ -220,6 +269,9 @@ struct ShelfView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityAction { store.select(item.id) }
+            if !item.file.available && !item.file.owned {
+                Button("Locate…") { choose(.locate(item)) }.controlSize(.small)
+            }
             Button { store.remove(item.id) } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }

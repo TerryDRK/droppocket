@@ -138,7 +138,10 @@ struct DragHandle: NSViewRepresentable {
             guard let down, hypot(point.x - down.x, point.y - down.y) >= 3, let store else { return }
             self.down = nil
             active = store.delivery(from: row)
-            guard !active.isEmpty else { return }
+            guard store.ready(active) else {
+                active.removeAll()
+                return
+            }
             let origin = convert(point, from: nil)
             let frame = NSRect(x: origin.x - 16, y: origin.y - 16, width: 32, height: 32)
             let draggingItems = FileDrag.writers(for: active).map { writer in

@@ -3,7 +3,7 @@ PRODUCTS := $(DERIVED_DATA)/Build/Products
 XCODE := xcodebuild -project DropPocket.xcodeproj -scheme DropPocket \
 	-destination 'platform=macOS,arch=$(shell uname -m)' -derivedDataPath "$(DERIVED_DATA)"
 
-.PHONY: build run test check clean release dmg
+.PHONY: build run test test-relaunch check clean release dmg
 
 build:
 	$(XCODE) -configuration Debug build
@@ -13,6 +13,13 @@ run: build
 
 test:
 	$(XCODE) -configuration Debug test
+
+test-relaunch:
+	@set -e; export TEST_RUNNER_DROPPOCKET_RELAUNCH_ID=$$(uuidgen); \
+	for phase in prepare reopen; do \
+		TEST_RUNNER_DROPPOCKET_PHASE=$$phase $(XCODE) -configuration Debug test \
+			-only-testing:DropPocketTests/RecoveryTests/testProcessRecovery; \
+	done
 
 check:
 	plutil -lint DropPocket.xcodeproj/project.pbxproj DropPocket/DropPocket.entitlements
