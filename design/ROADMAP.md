@@ -16,21 +16,25 @@ The first milestone is a reliable Finder round trip. P0 establishes the shell, P
 
 ## P1 · Finder round trip · v0.1.0
 
-- [ ] P1.1 Keep the panel visible while Finder is active. Register a visible AppKit destination for file URLs and request sandbox access for user-selected files.
+- [x] P1.1 Keep the panel visible while Finder is active. Register a visible AppKit destination for file URLs and request sandbox access for user-selected files.
 - [ ] P1.2 Accept one file, show its name and drag a copy to a second Finder folder. Reject move-only destinations. Compare the source and delivered bytes.
-- [ ] P1.3 Extend to multiple URLs in pocket order and collect items from three folders. Highlight a repeat and report rejected inputs.
-- [ ] P1.4 Add a drag-only edge target and independent, non-key reveal path. Start with right-edge dwell of 250 ms. Abort on exit or display change. Add the left-edge setting and shortcut fallback.
+- [x] P1.3 Cover multiple URLs in pocket order, three source directories, duplicate highlighting and rejected inputs with private pasteboards and temporary files.
+- [x] P1.4 Implement the edge target, 250 ms dwell, cancellation, non-key reveal, edge setting and optional ⌃⌥⌘P shortcut. Test the AppKit destination callbacks separately from physical gestures.
 - [ ] P1.5 Run the manual matrix below. Record OS, destination version, display layout, observed focus, offered operation and result. Document any fallback.
+
+**Verification run · 2026-12-24.** macOS 27.2.1, Finder 27.2, one 2560 × 1440 pt display with the Dock at the bottom. A hosted AppKit test feeds the destination a private pasteboard and verifies cancellation, non-key reveal and continuation into the shelf. Another test checks copy-only negotiation, ordered URLs and byte-for-byte equality using a filesystem copy as the receiving side. AppKit logged sandbox extension warnings while decoding URLs from the private pasteboards. The temporary files remained readable. These tests do not establish permission transfer to a second app.
+
+**Repeat the Finder check.** Launch with `make run`. Use three uniquely named local files in separate folders and an empty destination on the same volume. First drop onto the open shelf. Then hide it and repeat at the outer edge, holding for at least 250 ms before moving inside. Drag one row, then Drag All into a separate empty folder. Compare each source and copy with `cmp`, verify that sources remain in place and record any unexpected focus changes. Repeat with the shortcut enabled and the edge disabled.
 
 | Manual scenario | Pass condition | Status |
 | --- | --- | --- |
-| Finder → open shelf → Finder | Each delivered file is a copy. Every original remains in place. | Pending |
-| Finder → edge → shelf | One held drag opens the panel and drops without re-grabbing or activating DropPocket. | Pending |
-| Cross a monitor boundary, move without a payload, arrange windows | No unwanted reveal or blocked clicks. | Pending |
-| Second display, full-screen Space, left and right Dock | Panel appears on the pointer's screen, stays accessible and leaves source focus intact. | Pending |
+| Finder → open shelf → Finder | Each delivered file is a copy. Every original remains in place. | Partial. A real file entered the visible panel. An outbound session started but ended with no operation and no destination copy. Originals remained intact. |
+| Finder → edge → shelf | One held drag opens the panel and drops without re-grabbing or activating DropPocket. | Unconfirmed. The desktop driver triggered strip creation, but no edge entry was observed. Open the panel explicitly for now. |
+| Cross a monitor boundary, move without a payload, arrange windows | No unwanted reveal or blocked clicks. | Shared boundaries tested with simulated coordinates. Physical crossing pending. |
+| Second display, full-screen Space, left and right Dock | Panel appears on the pointer's screen, stays accessible and leaves source focus intact. | A visible shelf received a file from full-screen Finder. Physical second display, focus continuity and side Dock checks pending. |
 | Mail attachment and browser file field | Record support separately for file URLs and delayed copies. A handoff leaves rows available. | Pending |
 
-**Exit check.** Collect from three places and deliver to Finder without moving windows, modifying sources or restarting a drag. Keep explicit opening available if edge triggering needs more work.
+**Exit check · open.** Collect from three places and deliver to Finder without moving windows, modifying sources or restarting a drag. Keep explicit opening available if edge triggering needs more work.
 
 ## P2 · Pocket management · v0.2.0
 

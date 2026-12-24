@@ -4,19 +4,26 @@
 
 DropPocket runs as one sandboxed macOS menu bar app. A single panel and a single ordered pocket serve the current task across windows. The project targets macOS 14 with Swift 6. It uses AppKit for native interaction, SwiftUI for presentation and XCTest for tests. The Xcode project, shared scheme and entitlements live in the repository.
 
-## Running system at P0
+## Running system at P1
 
 ```text
 NSApplication (LSUIElement)
   └─ AppDelegate
        ├─ NSStatusItem → toggleShelf
+       ├─ ShelfControls → optional Carbon hot key
+       ├─ EdgeController → temporary NSPanel + FileDropView
        └─ ShelfPanel (NSPanel)
-            └─ NSHostingView<ShelfView>
+            ├─ PocketStore → FileReference
+            └─ FileDropView → NSHostingView<ShelfView> → DragHandle.Source
 ```
 
 The application retains its delegate for the duration of the event loop. The delegate owns both the status item and the reusable panel. An explicit status click converts the button bounds to global screen coordinates, centers the panel beneath it and clamps the frame to that screen's visible area. This works with displays whose origins are negative. The panel can take keyboard focus while the app remains a menu bar accessory. Escape and Hide Pocket order the panel out. Quit terminates the process.
 
-The current SwiftUI view is an empty state. It owns no files and registers no drag types. The only requested entitlement is App Sandbox. The build uses local ad hoc signing and has no external dependencies. The following sections describe work scheduled after P0.
+The sandbox grants read-only access to user-selected files. On a drop, FileDropView reads file URLs, filters out unsupported items and rejects move-only or in-app sources. PocketStore queues batches in arrival order. FileReference checks readability and filesystem identity off the main actor. It holds successful security scopes until the last reference is released. The session keeps no permanent file copies or bookmarks. Repeated device and inode pairs highlight existing rows. Separate files with the same name show parent labels.
+
+Row and batch drag handles supply one NSURL writer per item, advertise copy only outside this app and keep the batch alive for the session. The destination owns any actual copy. Ending a drag leaves the pocket unchanged.
+
+The app uses local ad hoc signing and has no external dependencies. The remaining sections cover both current boundaries and planned capabilities. See the [roadmap](ROADMAP.md) for the distinction.
 
 ## Boundaries and ownership
 
@@ -43,7 +50,9 @@ Treat presentation, collection and archive work separately. A building archive m
 
 **Focus policy.** The explicit menu action may make the panel key. Edge entry during an existing drag needs a separate show path that never activates the app or makes the panel key. Prove Finder → panel → Finder with a visible target before adding edge detection. Keep internal reordering on a dedicated handle with its own local pasteboard type. Advertise only copy for file delivery.
 
-**Edge detection.** Start with the pointer's display, right edge and a 250 ms dwell. Cancel dwell on exit, lost payload or display change. Test registered AppKit drag destinations with a narrow edge target before adopting any system-wide monitoring. An inactive target must not intercept normal clicks. Retain menu and shortcut access if edge triggering is disabled or unreliable.
+**Edge detection.** When enabled, EdgeController checks the dedicated drag pasteboard's change count every 100 ms. It checks for an offered file URL only on change. It never reads the general clipboard or imports from that poll. A new file drag arms a 16 pt strip on the pointer display's configured outer edge. Only AppKit drag entry starts the 250 ms dwell. Leaving the strip cancels the timer. A drop commits the reveal, while cancellation restores the previous shelf position or hides it. Turning the edge off cancels the watcher. The menu bar and an opt-in Control–Option–Command–P hot key are independent paths.
+
+The desktop test driver produced pasteboard changes without global mouse events. Non-mouse drags get a one-second entry window. Actual dwell and handoff timing on other input devices still need testing.
 
 ## Model and isolation
 
@@ -66,7 +75,7 @@ DropPocket/
   Staging/            incomplete jobs, one directory per job ID
 ```
 
-Put disposable thumbnails in Caches. Never resolve a user path as a cleanup target. Acquire security-scoped access for the smallest useful interval and balance each successful start with a stop. On relaunch, refresh stale bookmarks when possible. Preserve inaccessible rows with Locate and Remove. Add user-selected file access in P1 and bookmark entitlements in P3 as needed.
+Put disposable thumbnails in Caches. Never resolve a user path as a cleanup target. Acquire security-scoped access for the smallest useful interval and balance each successful start with a stop. On relaunch, refresh stale bookmarks when possible. Preserve inaccessible rows with Locate and Remove. P1 requests user-selected read-only access. Add bookmark entitlements in P3 as needed.
 
 Commit the versioned Codable manifest atomically. Finish writing new content before publishing a reference to it. For moves between owned directories, use stable file IDs so startup can reconcile a move interrupted before the manifest commit. Preserve unrecognized complete files for recovery. On unreadable or newer manifests, surface the issue and avoid replacing saved state with an empty pocket.
 

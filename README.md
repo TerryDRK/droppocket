@@ -2,7 +2,13 @@
 
 A lightweight floating shelf for collecting, organizing, and sharing files on macOS.
 
-**P0 · Menu bar prototype.** Click the pocket outline in the menu bar to show or hide the empty shelf. Escape dismisses the focused panel. The ellipsis menu contains Hide Pocket and Quit DropPocket. The app runs without a Dock icon. File drops, persistence and ZIP are planned.
+**P1 · Drag prototype.** The shelf accepts local file and folder references. Pocket contents live in memory and disappear when the app quits. Files on disk stay where they are. Persistence and ZIP are planned.
+
+1. Click the pocket outline in the menu bar and drag one or more files from Finder into the panel. Keep the panel open to collect from multiple folders.
+2. Drag a filename for one file or the **Drag All** handle for the whole batch. The app offers copies and keeps the rows available. The × button removes a reference from the pocket.
+3. Use **… → Open at Edge** for Right, Left or Off. Hover a file drag on the outer edge for about 250 ms. The optional **⌃⌥⌘P** shortcut toggles the panel near the pointer. Escape hides the focused panel.
+
+Edge reveal and outbound delivery are experimental. [P1 verification notes](design/ROADMAP.md#p1--finder-round-trip--v010) distinguish hosted tests from live Finder results. Use the menu bar to open the panel if the edge does not respond.
 
 ## Run locally
 
@@ -24,7 +30,7 @@ make run
 | `make release` | Build and verify the locally signed Release app. |
 | `make dmg` | Package and verify `build/DropPocket.dmg` for local use. Distribution signing and notarization are pending. |
 
-The shared scheme uses Xcode's synchronized source folders. Add app sources under `DropPocket/` and tests under `DropPocketTests/`. The project has no third-party dependencies at P0.
+The shared scheme uses Xcode's synchronized source folders. Add app sources under `DropPocket/` and tests under `DropPocketTests/`. The project has no third-party dependencies at P1.
 
 ## Design and development
 

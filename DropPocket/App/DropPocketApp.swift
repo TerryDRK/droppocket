@@ -15,6 +15,7 @@ enum DropPocketApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var statusItem: NSStatusItem?
     let shelf = ShelfPanel()
+    private lazy var edges = EdgeController(shelf: shelf)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -25,6 +26,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.setAccessibilityLabel("DropPocket")
         button.target = self
         button.action = #selector(toggleShelf)
+        shelf.controls.edgeChanged = { [weak self] in
+            guard let self else { return }
+            edges.start(edge: shelf.controls.edge)
+        }
+        shelf.controls.toggle = { [weak self] in self?.toggleNearPointer() }
+        shelf.controls.configureShortcut()
+        edges.start(edge: shelf.controls.edge)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        edges.stop()
+        shelf.controls.stop()
+    }
+
+    private func toggleNearPointer() {
+        if shelf.isVisible {
+            shelf.orderOut(nil)
+            return
+        }
+        let point = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+        shelf.setFrameOrigin(ShelfPlacement.near(point, in: screen.visibleFrame))
+        shelf.makeKeyAndOrderFront(nil)
     }
 
     @objc private func toggleShelf(_ sender: NSStatusBarButton) {
