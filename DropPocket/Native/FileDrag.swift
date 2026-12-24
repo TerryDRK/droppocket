@@ -32,6 +32,7 @@ enum FileDrag {
 
 final class FileDropView: NSView {
     let store: PocketStore
+    let reorder = RowReorder()
     var entered: (() -> Void)?
     var exited: (() -> Void)?
     var dropped: (() -> Void)?
@@ -52,6 +53,9 @@ final class FileDropView: NSView {
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         screenPoint = window?.convertPoint(toScreen: sender.draggingLocation) ?? NSEvent.mouseLocation
+        if reorder.owns(sender) {
+            return reorder.update(at: sender.draggingLocation, count: store.items.count)
+        }
         let next = FileDrag.accepts(sender)
         if next != accepting {
             accepting = next
@@ -69,6 +73,7 @@ final class FileDropView: NSView {
     }
 
     func endHover() {
+        reorder.slot = nil
         guard accepting else { return }
         accepting = false
         exited?()
@@ -76,6 +81,11 @@ final class FileDropView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { endHover() }
+        if reorder.owns(sender) {
+            guard let id = reorder.id, let slot = reorder.slot else { return false }
+            store.move(id, before: slot)
+            return true
+        }
         guard FileDrag.accepts(sender) else { return false }
         let accepted = FileDrag.read(sender.draggingPasteboard, into: store)
         if accepted { dropped?() }
@@ -86,7 +96,7 @@ final class FileDropView: NSView {
 // AppKit owns the drag so every row contributes a distinct public.file-url.
 struct DragHandle: NSViewRepresentable {
     let store: PocketStore
-    let items: [PocketItem]
+    var row: UUID? = nil
 
     func makeNSView(context: Context) -> Source {
         Source()
@@ -94,27 +104,41 @@ struct DragHandle: NSViewRepresentable {
 
     func updateNSView(_ view: Source, context: Context) {
         view.store = store
-        view.items = items
+        view.row = row
     }
 
     final class Source: NSView, NSDraggingSource {
         weak var store: PocketStore?
-        var items: [PocketItem] = []
+        var row: UUID?
         private var active: [PocketItem] = []
         private var down: NSPoint?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { down = event.locationInWindow }
-        override func mouseUp(with event: NSEvent) { down = nil }
+        override func mouseDown(with event: NSEvent) {
+            window?.makeKey()
+            down = event.locationInWindow
+        }
+
+        // Wait for the click to finish. Starting a drag on a selected row
+        // must preserve the full selection until AppKit takes the snapshot.
+        override func mouseUp(with event: NSEvent) {
+            defer { down = nil }
+            guard down != nil, let row, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+            store?.select(row, extending: event.modifierFlags.contains(.shift),
+                         toggling: event.modifierFlags.contains(.command))
+            if event.clickCount == 2 { (window as? ShelfPanel)?.togglePreview() }
+        }
+
         override func resetCursorRects() {
             addCursorRect(bounds, cursor: .openHand)
         }
 
         override func mouseDragged(with event: NSEvent) {
             let point = event.locationInWindow
-            guard let down, hypot(point.x - down.x, point.y - down.y) >= 3, !items.isEmpty else { return }
+            guard let down, hypot(point.x - down.x, point.y - down.y) >= 3, let store else { return }
             self.down = nil
-            active = items
+            active = store.delivery(from: row)
+            guard !active.isEmpty else { return }
             let origin = convert(point, from: nil)
             let frame = NSRect(x: origin.x - 16, y: origin.y - 16, width: 32, height: 32)
             let draggingItems = FileDrag.writers(for: active).map { writer in
@@ -122,7 +146,7 @@ struct DragHandle: NSViewRepresentable {
                 drag.setDraggingFrame(frame, contents: NSWorkspace.shared.icon(forFile: (writer as URL).path))
                 return drag
             }
-            store?.delivering = true
+            store.delivering = true
             let session = beginDraggingSession(with: draggingItems, event: event, source: self)
             session.draggingFormation = .pile
         }

@@ -2,13 +2,22 @@
 
 A lightweight floating shelf for collecting, organizing, and sharing files on macOS.
 
-**P1 · Drag prototype.** The shelf accepts local file and folder references. Pocket contents live in memory and disappear when the app quits. Files on disk stay where they are. Persistence and ZIP are planned.
+**P2 · Pocket management · 0.2.0**
 
-1. Click the pocket outline in the menu bar and drag one or more files from Finder into the panel. Keep the panel open to collect from multiple folders.
-2. Drag a filename for one file or the **Drag All** handle for the whole batch. The app offers copies and keeps the rows available. The × button removes a reference from the pocket.
-3. Use **… → Open at Edge** for Right, Left or Off. Hover a file drag on the outer edge for about 250 ms. The optional **⌃⌥⌘P** shortcut toggles the panel near the pointer. Escape hides the focused panel.
+Click the menu bar pocket and drop files or folders from Finder. You can also choose **Add Files…** (⌘O). The shelf keeps read-only references in memory. Quit ends the session, including its undo history. Removing a row leaves the original file intact.
 
-Edge reveal and outbound delivery are experimental. [P1 verification notes](design/ROADMAP.md#p1--finder-round-trip--v010) distinguish hosted tests from live Finder results. Use the menu bar to open the panel if the edge does not respond.
+| Action | How |
+| --- | --- |
+| Select | Click a row, ⌘-click to toggle, Shift-click to extend a range, or press ⌘A. Click empty space or the selection count to clear. |
+| Navigate and preview | Use ↑ and ↓, with Shift to extend. Space, double-click or the eye button opens Quick Look for the focused item. Escape closes the preview first, then hides the shelf. |
+| Reorder | Drag a row's left grip to the insertion line. Hold near the top or bottom to scroll. |
+| Deliver copies | Drag a selected row to deliver the selection in pocket order. Drag an unselected row for just that file. The blue handle delivers the selection or all items when nothing is selected. |
+| Remove | Use × for one row, Delete for the selection or **… → Clear Pocket** for everything. |
+| Undo | Click the curved arrow or press ⌘Z to undo an import, reorder, removal or clear, including the previous selection. |
+
+The bottom size follows the delivery scope. Folder sizes include hidden entries and count symbolic links without traversing them. A folder can be used while its size is being calculated. A failed measurement shows **Unknown**.
+
+Use **… → Open at Edge** for Right, Left or Off. Hover a file drag on the outer edge for about 250 ms. The optional **⌃⌥⌘P** shortcut toggles the panel near the pointer.
 
 ## Run locally
 
@@ -30,7 +39,7 @@ make run
 | `make release` | Build and verify the locally signed Release app. |
 | `make dmg` | Package and verify `build/DropPocket.dmg` for local use. Distribution signing and notarization are pending. |
 
-The shared scheme uses Xcode's synchronized source folders. Add app sources under `DropPocket/` and tests under `DropPocketTests/`. The project has no third-party dependencies at P1.
+The shared scheme uses Xcode's synchronized source folders. Add app sources under `DropPocket/` and tests under `DropPocketTests/`. The project has no third-party dependencies at P2.
 
 ## Design and development
 

@@ -4,7 +4,7 @@ import XCTest
 
 // A private pasteboard keeps the user's clipboard and any live drag intact.
 @MainActor
-private final class FixtureDrag: NSObject, NSDraggingInfo {
+final class FixtureDrag: NSObject, NSDraggingInfo {
     let draggingPasteboard = NSPasteboard.withUniqueName()
     var draggingSourceOperationMask: NSDragOperation = .copy
     var draggingSource: Any?

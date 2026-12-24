@@ -3,6 +3,9 @@ import SwiftUI
 struct ShelfView: View {
     let store: PocketStore
     @Bindable var controls: ShelfControls
+    let reorder: RowReorder
+    let addFiles: () -> Void
+    let preview: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
@@ -19,39 +22,11 @@ struct ShelfView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
             }
-
-            Group {
-                if store.items.isEmpty {
-                    empty
-                } else {
-                    rows
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            }
-            .padding(.horizontal, 12)
-
-            if !store.items.isEmpty {
-                HStack {
-                    Text("Drag a file or the whole pocket")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Label("Drag All (\(store.items.count))", systemImage: "hand.draw")
-                        .font(.callout.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Color.accentColor, in: Capsule())
-                        .foregroundStyle(.white)
-                        .overlay { DragHandle(store: store, items: store.items) }
-                        .help("Drag copies of all files to another app")
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
+            if store.items.isEmpty {
+                empty
+            } else {
+                rows
+                footer
             }
         }
         .padding(.bottom, 12)
@@ -60,11 +35,13 @@ struct ShelfView: View {
             RoundedRectangle(cornerRadius: 18)
                 .strokeBorder(store.receiving ? Color.accentColor : .secondary.opacity(0.2),
                               lineWidth: store.receiving ? 3 : 1)
+                .allowsHitTesting(false)
         }
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Image(.dropPocketMark).foregroundStyle(Color.accentColor)
             Text("DropPocket").font(.headline)
             if store.importing { ProgressView().controlSize(.small) }
             Spacer()
@@ -74,7 +51,19 @@ struct ShelfView: View {
                 Text(store.items.count == 1 ? "1 item" : "\(store.items.count) items")
                     .foregroundStyle(.secondary)
             }
+            Button(action: store.undo) { Image(systemName: "arrow.uturn.backward") }
+                .buttonStyle(.plain)
+                .disabled(!store.canUndo)
+                .help("Undo (⌘Z)")
+                .accessibilityLabel("Undo")
             Menu {
+                Button("Add Files…", action: addFiles)
+                Button("Select All", action: store.selectAll).disabled(store.items.isEmpty)
+                Button("Quick Look", action: preview).disabled(store.focusedID == nil)
+                Divider()
+                Button("Remove Selected", action: store.removeSelected).disabled(store.selected.isEmpty)
+                Button("Clear Pocket", action: store.clear).disabled(store.items.isEmpty)
+                Divider()
                 Picker("Open at Edge", selection: $controls.edge) {
                     ForEach(ShelfEdge.allCases, id: \.self) { edge in
                         Text(edge.rawValue).tag(edge)
@@ -86,8 +75,7 @@ struct ShelfView: View {
                 Button("Hide Pocket", action: dismiss)
                 Button("Quit DropPocket") { NSApp.terminate(nil) }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 16))
+                Image(systemName: "ellipsis.circle").font(.system(size: 16))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -95,67 +83,158 @@ struct ShelfView: View {
             .accessibilityLabel("Pocket actions")
         }
         .padding(.horizontal, 16)
-        .frame(height: 44)
+        .frame(height: 46)
     }
 
     private var empty: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Image(systemName: store.receiving ? "tray.and.arrow.down.fill" : "tray.and.arrow.down")
                 .font(.system(size: 36, weight: .light))
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
-            Text("Drop files here")
-                .font(.body.weight(.medium))
+            Text("Drop files here").font(.headline)
             Text("Originals stay in Finder.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            addButton.padding(.top, 6)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private var addButton: some View {
+        Button(action: addFiles) { Label("Add Files…", systemImage: "plus") }
+            .help("Choose files or folders (⌘O)")
+    }
+
+    private var footer: some View {
+        let count = store.selected.count
+        let batch = store.delivery()
+        return VStack(spacing: 9) {
+            HStack {
+                if count == 0 {
+                    Text("Total")
+                } else {
+                    Button("\(count) selected  ×", action: store.clearSelection)
+                        .buttonStyle(.plain)
+                        .help("Clear selection")
+                }
+                Spacer()
+                Text(PocketSize.total(batch).label).monospacedDigit()
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                addButton
+                Button(action: preview) { Image(systemName: "eye") }
+                    .disabled(store.focusedID == nil)
+                    .accessibilityLabel("Quick Look")
+                    .help("Quick Look (Space)")
+                Spacer()
+                Label(count == 0 ? "Drag All (\(batch.count))" : "Drag \(count)", systemImage: "hand.draw")
+                    .font(.callout.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(Color.accentColor, in: Capsule())
+                    .foregroundStyle(.white)
+                    .overlay { DragHandle(store: store) }
+                    .help("Drag copies of \(batch.count) items to another app")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 9)
     }
 
     private var rows: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(store.items) { item in
-                        row(item).id(item.id)
+        let counts = Dictionary(grouping: store.items, by: \.name).mapValues(\.count)
+        return ScrollViewReader { proxy in
+            GeometryReader { viewport in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.items) { item in
+                            row(item, showParent: counts[item.name, default: 0] > 1)
+                                .id(item.id)
+                        }
+                    }
+                    .background { RowSurface(reorder: reorder) }
+                    .overlay(alignment: .top) {
+                        if let slot = reorder.slot {
+                            Capsule().fill(Color.accentColor).frame(height: 2)
+                                .offset(y: CGFloat(slot) * RowReorder.pitch - 1)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .padding(4)
+                    .frame(minHeight: viewport.size.height, alignment: .top)
+                    .background {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { store.clearSelection() }
                     }
                 }
-                .padding(6)
             }
             .onChange(of: store.repeated) {
                 if let id = store.items.first(where: { store.repeated.contains($0.id) })?.id {
                     proxy.scrollTo(id)
                 }
             }
+            .onChange(of: store.focusedID) {
+                if let id = store.focusedID { proxy.scrollTo(id) }
+            }
         }
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 10)
     }
 
-    private func row(_ item: PocketItem) -> some View {
-        HStack(spacing: 8) {
+    private func row(_ item: PocketItem, showParent: Bool) -> some View {
+        let selected = store.selected.contains(item.id)
+        return HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 32)
+                .overlay { ReorderGrip(id: item.id, reorder: reorder) }
+                .help("Drag to reorder")
+                .accessibilityLabel("Reorder \(item.name)")
             HStack(spacing: 8) {
-                Image(systemName: item.file.isDirectory ? "folder.fill" : "doc.fill")
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 22)
+                Thumbnail(item: item)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
-                    if store.items.contains(where: { $0.id != item.id && $0.name == item.name }) {
+                    if showParent {
                         Text(item.url.deletingLastPathComponent().lastPathComponent)
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
+                Text(PocketSize.total([item]).label)
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
             }
-            .frame(height: 34)
-            .overlay { DragHandle(store: store, items: [item]) }
+            .frame(height: RowReorder.pitch)
+            .overlay { DragHandle(store: store, row: item.id) }
             .help(item.url.path)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAction { store.select(item.id) }
             Button { store.remove(item.id) } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove \(item.name) from pocket")
         }
-        .padding(.horizontal, 8)
-        .background(Color.accentColor.opacity(store.repeated.contains(item.id) ? 0.2 : 0),
-                    in: RoundedRectangle(cornerRadius: 7))
+        .padding(.leading, 4)
+        .padding(.trailing, 8)
+        .background(Color.accentColor.opacity(selected ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if store.repeated.contains(item.id) || (store.selected.count > 1 && store.focusedID == item.id) {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 1.25)
+                    .allowsHitTesting(false)
+            }
+        }
+        .opacity(reorder.id == item.id ? 0.45 : 1)
     }
 }

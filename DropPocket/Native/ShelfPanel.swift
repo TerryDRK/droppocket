@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 @MainActor
@@ -8,6 +9,8 @@ final class ShelfPanel: NSPanel {
 
     let store = PocketStore()
     let controls = ShelfControls()
+    private(set) var preview: PreviewPanel?
+    private(set) var picker: NSOpenPanel?
     private(set) lazy var target = FileDropView(store: store)
 
     init() {
@@ -27,7 +30,13 @@ final class ShelfPanel: NSPanel {
         hasShadow = true
         animationBehavior = .none
 
-        let view = ShelfView(store: store, controls: controls) { [weak self] in self?.orderOut(nil) }
+        target.registerForDraggedTypes([.fileURL, RowReorder.type])
+        let view = ShelfView(
+            store: store, controls: controls, reorder: target.reorder,
+            addFiles: { [weak self] in self?.chooseFiles() },
+            preview: { [weak self] in self?.togglePreview() },
+            dismiss: { [weak self] in self?.orderOut(nil) }
+        )
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         contentView = target
@@ -48,13 +57,90 @@ final class ShelfPanel: NSPanel {
         orderFrontRegardless()
     }
 
+    func chooseFiles() {
+        if let picker {
+            picker.makeKeyAndOrderFront(nil)
+            return
+        }
+        if preview?.isVisible == true { preview?.close() }
+        let dialog = NSOpenPanel()
+        picker = dialog
+        dialog.canChooseFiles = true
+        dialog.canChooseDirectories = true
+        dialog.allowsMultipleSelection = true
+        dialog.resolvesAliases = false
+        dialog.prompt = "Add"
+        dialog.level = .modalPanel
+        NSApp.activate()
+        dialog.begin { [weak self] response in
+            guard let self, let picker else { return }
+            if response == .OK { store.receive(picker.urls) }
+            self.picker = nil
+            if isVisible { makeKeyAndOrderFront(nil) }
+        }
+    }
+
+    func togglePreview() {
+        if let preview, preview.isVisible {
+            preview.close()
+            return
+        }
+        guard let item = store.focusedItem else { return }
+        preview = PreviewPanel(item: item, near: self)
+        preview?.makeKeyAndOrderFront(nil)
+    }
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        if preview?.isVisible == true { preview?.close() }
+        preview = nil
+    }
+
     override func cancelOperation(_ sender: Any?) {
-        orderOut(nil)
+        if let preview, preview.isVisible {
+            preview.close()
+        } else {
+            orderOut(nil)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handleShortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown && handleShortcut(event) { return }
+        super.sendEvent(event)
+    }
+
+    // Only the key shelf handles these commands. No global key listener.
+    private func handleShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, picker == nil else { return false }
+        let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        if flags == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "a": store.selectAll()
+            case "z": store.undo()
+            case "o": chooseFiles()
+            default: return false
+            }
+            return true
+        }
+        guard flags.isEmpty || flags == .shift else { return false }
+        switch Int(event.keyCode) {
+        case kVK_UpArrow: store.step(-1, extending: flags == .shift)
+        case kVK_DownArrow: store.step(1, extending: flags == .shift)
+        case kVK_Delete, kVK_ForwardDelete: store.removeSelected()
+        case kVK_Space: if !event.isARepeat { togglePreview() }
+        case kVK_Escape: if !event.isARepeat { cancelOperation(nil) }
+        default: return false
+        }
+        return true
     }
 }
 
 enum ShelfPlacement {
-    static let size = CGSize(width: 356, height: 292)
+    static let size = CGSize(width: 356, height: 348)
 
     static func origin(below anchor: CGRect, in visibleFrame: CGRect) -> CGPoint {
         let bounds = visibleFrame.insetBy(dx: 8, dy: 8)

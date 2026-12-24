@@ -4,7 +4,7 @@
 
 DropPocket runs as one sandboxed macOS menu bar app. A single panel and a single ordered pocket serve the current task across windows. The project targets macOS 14 with Swift 6. It uses AppKit for native interaction, SwiftUI for presentation and XCTest for tests. The Xcode project, shared scheme and entitlements live in the repository.
 
-## Running system at P1
+## Running system at P2
 
 ```text
 NSApplication (LSUIElement)
@@ -13,8 +13,12 @@ NSApplication (LSUIElement)
        ├─ ShelfControls → optional Carbon hot key
        ├─ EdgeController → temporary NSPanel + FileDropView
        └─ ShelfPanel (NSPanel)
-            ├─ PocketStore → FileReference
-            └─ FileDropView → NSHostingView<ShelfView> → DragHandle.Source
+            ├─ PocketStore → PocketItem → FileReference + FolderSizer
+            ├─ NSOpenPanel and PreviewPanel (QLPreviewView)
+            └─ FileDropView → NSHostingView<ShelfView>
+                 ├─ ReorderGrip → RowReorder
+                 ├─ Thumbnail → QLThumbnailGenerator
+                 └─ DragHandle.Source → file URL writers
 ```
 
 The application retains its delegate for the duration of the event loop. The delegate owns both the status item and the reusable panel. An explicit status click converts the button bounds to global screen coordinates, centers the panel beneath it and clamps the frame to that screen's visible area. This works with displays whose origins are negative. The panel can take keyboard focus while the app remains a menu bar accessory. Escape and Hide Pocket order the panel out. Quit terminates the process.
@@ -22,6 +26,20 @@ The application retains its delegate for the duration of the event loop. The del
 The sandbox grants read-only access to user-selected files. On a drop, FileDropView reads file URLs, filters out unsupported items and rejects move-only or in-app sources. PocketStore queues batches in arrival order. FileReference checks readability and filesystem identity off the main actor. It holds successful security scopes until the last reference is released. The session keeps no permanent file copies or bookmarks. Repeated device and inode pairs highlight existing rows. Separate files with the same name show parent labels.
 
 Row and batch drag handles supply one NSURL writer per item, advertise copy only outside this app and keep the batch alive for the session. The destination owns any actual copy. Ending a drag leaves the pocket unchanged.
+
+### Selection, sorting and undo
+
+Click selection commits on mouse-up. A drag that passes the movement threshold captures the current delivery batch instead. A selected row uses all selected IDs in pocket order. An unselected row uses only its own ID. The footer handle uses the selection or defaults to all rows. Shift selection uses a stable anchor, with a separate focus for Quick Look and arrow navigation.
+
+The grip starts a local move session containing only a private row type. The shelf verifies the in-process dragging source, projects the pointer into the scrollable list and maps it to a slot between rows. Removing a row shifts slots after that row by one. The store commits once on drop. Cancelling, hovering and dropping back in the same slot leave the undo history unchanged.
+
+The last 50 content mutations keep in-memory snapshots of row references, selection, focus and range anchor. This retains access to recently removed items without copying file contents. Each import batch uses one undo step. Metadata completion and selection changes do not consume steps. Persistent recovery is planned for P3.
+
+### File presentation
+
+The picker and file drops share the import queue. FolderSizer serializes cancellable directory walks off the main actor. Each row reports logical bytes at measurement time, including hidden files and link sizes. The footer sums rows in the current scope, so overlapping folders and selected children can contribute twice. The ZIP inspection in P4 will compute its own deduplicated scope.
+
+Quick Look generates thumbnails for visible rows with a system icon fallback. The preview panel presents the focused URL in a QLPreviewView. Shelf keyboard shortcuts are local to the panel. Only the opt-in global shortcut registers with the system.
 
 The app uses local ad hoc signing and has no external dependencies. The remaining sections cover both current boundaries and planned capabilities. See the [roadmap](ROADMAP.md) for the distinction.
 
@@ -56,7 +74,7 @@ The desktop test driver produced pasteboard changes without global mouse events.
 
 ## Model and isolation
 
-- A `PocketItem` has a stable ID, display name, source, readiness and optional byte count. The source is an external bookmark or an app-owned relative path with a content kind. Treat display names as labels only. Detect repeated references using file identity when available.
+- A `PocketItem` has a stable ID, display name, source, readiness and optional byte count. P2 holds a live external reference. P3 will persist an external bookmark or an app-owned relative path with a content kind. Treat display names as labels only. Detect repeated references using file identity when available.
 - An observable `PocketStore` on the main actor owns ordered rows, selected IDs and a focused ID. Selection is always a subset of visible IDs. Derive delivery order by filtering rows, never by iterating a set. Reordering and removing rows leave originals alone.
 - Represent a ZIP request as an immutable snapshot of its job ID, input IDs, order, source handles and original selection. Record source IDs on generated archives to detect repacking. Keep live selection separate from the snapshot.
 - Resolve bookmarks, copy, inspect and compress away from the main actor. Pass immutable inputs to workers. Send progress and results back with the job ID. Ignore obsolete callbacks. Serialize manifest writes and keep blocking archive work off that writer.

@@ -17,7 +17,7 @@ The first milestone is a reliable Finder round trip. P0 establishes the shell, P
 ## P1 · Finder round trip · v0.1.0
 
 - [x] P1.1 Keep the panel visible while Finder is active. Register a visible AppKit destination for file URLs and request sandbox access for user-selected files.
-- [ ] P1.2 Accept one file, show its name and drag a copy to a second Finder folder. Reject move-only destinations. Compare the source and delivered bytes.
+- [x] P1.2 Accept a file, show its name and drag a copy to another Finder folder. Reject move-only destinations. Owner acceptance and hosted byte comparisons are recorded below.
 - [x] P1.3 Cover multiple URLs in pocket order, three source directories, duplicate highlighting and rejected inputs with private pasteboards and temporary files.
 - [x] P1.4 Implement the edge target, 250 ms dwell, cancellation, non-key reveal, edge setting and optional ⌃⌥⌘P shortcut. Test the AppKit destination callbacks separately from physical gestures.
 - [ ] P1.5 Run the manual matrix below. Record OS, destination version, display layout, observed focus, offered operation and result. Document any fallback.
@@ -34,16 +34,18 @@ The first milestone is a reliable Finder round trip. P0 establishes the shell, P
 | Second display, full-screen Space, left and right Dock | Panel appears on the pointer's screen, stays accessible and leaves source focus intact. | A visible shelf received a file from full-screen Finder. Physical second display, focus continuity and side Dock checks pending. |
 | Mail attachment and browser file field | Record support separately for file URLs and delayed copies. A handoff leaves rows available. | Pending |
 
-**Exit check · open.** Collect from three places and deliver to Finder without moving windows, modifying sources or restarting a drag. Keep explicit opening available if edge triggering needs more work.
+**P1 accepted by the project owner.** The matrix above preserves the earlier automated desktop observations. The owner confirmed acceptance before P2. Individual hardware and destination combinations remain unverified where noted.
 
 ## P2 · Pocket management · v0.2.0
 
-- [ ] P2.1 Introduce stable IDs, ordered rows and selection. Add a file and folder picker, repeat detection, thumbnails and size reporting.
-- [ ] P2.2 Implement click, Command-click, Shift-click, Select All, clear selection and Space preview. Preserve extensions when truncating names.
-- [ ] P2.3 Separate reorder handles from outgoing drag. Test dragging an unselected row, selected rows, and Drag All.
-- [ ] P2.4 Add Remove, Clear and Undo. Test that restoring rows also restores order and selection. Never delete external files.
+- [x] P2.1 Introduce stable IDs, ordered rows and selection. Add a file and folder picker, repeat detection, thumbnails and size reporting.
+- [x] P2.2 Implement click, Command-click, Shift-click, Select All, clear selection and Space preview. Preserve extensions when truncating names.
+- [x] P2.3 Separate reorder handles from outgoing drag. Test dragging an unselected row, selected rows, and Drag All.
+- [x] P2.4 Add Remove, Clear and Undo. Test that restoring rows also restores order and selection. Never delete external files.
 
-**Exit check.** Prepare a mixed file and folder delivery, reorder it, undo removal and deliver exactly the expected selection.
+**Hosted verification.** PocketTests covers mixed inputs, folder sizes with nested files and links, modifier clicks, selection scope, keyboard navigation, picker cancellation, Quick Look presentation, local insertion and autoscroll. The mixed workflow reorders a folder, removes and restores the selection, then compares the exact URL writers offered to a destination.
+
+**Hands-on check.** Use Add Files to collect two files and a folder. Select the folder and one file, move the folder above the file using its grip, then press Delete and ⌘Z. Check that the same rows are highlighted and Space previews the focused item. Drag the blue handle into an empty Finder directory. Verify only the two selected items arrive and their originals remain untouched. Repeat with a single unselected row and with the selection cleared.
 
 ## P3 · Recovery · v0.3.0
 
