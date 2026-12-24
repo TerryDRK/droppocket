@@ -1,34 +1,31 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+# macOS
+.DS_Store
 
-# Test binary, built with `go test -c`
-*.test
+# Xcode build products and user settings
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
 
-# Code coverage profiles and other test artifacts
-*.out
-coverage.html
-coverage.txt
-coverage.xml
-*.coverprofile
-profile.cov
+# Swift Package Manager
+.build/
+# Keep Package.resolved and shared schemes under version control.
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
+# Swift playgrounds
+timeline.xctimeline
+playground.xcworkspace/
 
-# Go workspace file
-go.work
-go.work.sum
+# Test results, archives and distribution
+*.xcresult
+*.xcarchive
+*.dSYM
+*.dSYM.zip
+*.dmg
+*.pkg
 
-# env file
+# Local signing credentials and environment
+*.p12
+*.p8
 .env
-
-# Editor/IDE
-# .idea/
-# .vscode/
