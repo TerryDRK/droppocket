@@ -30,6 +30,7 @@ final class ShelfTests: XCTestCase {
         defer { panel.orderOut(nil) }
         XCTAssertEqual(NSApp.activationPolicy(), .accessory)
         XCTAssertTrue(button.image?.isTemplate == true)
+        XCTAssertEqual(button.image?.size, NSSize(width: 18, height: 18))
         XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
         XCTAssertEqual(panel.level, .floating)
         XCTAssertFalse(panel.hidesOnDeactivate)
