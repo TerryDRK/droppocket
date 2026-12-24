@@ -16,6 +16,12 @@ struct ZIPRequest: Sendable {
 
 enum RepackChoice { case archive, originals, both }
 
+enum ZIPChoice: String, CaseIterable {
+    case ask = "Ask Every Time"
+    case both = "Always Keep Both"
+    case only = "Always Keep ZIP Only"
+}
+
 @MainActor
 @Observable
 final class ZIPController {
@@ -28,6 +34,8 @@ final class ZIPController {
     private(set) var request: ZIPRequest?
     private(set) var pendingOutput: UUID?
     var includeHidden = false
+    @ObservationIgnored var preferredChoice: () -> ZIPChoice = { .ask }
+    private var choice: ZIPChoice = .ask
     @ObservationIgnored private var task: Task<Void, Never>?
 
     var active: Bool { request != nil }
@@ -49,6 +57,7 @@ final class ZIPController {
         guard !active, store.library != nil, !store.loading, !store.readFailed,
               !store.items.isEmpty, !store.savingCopies else { return }
         store.dismissNotice()
+        choice = preferredChoice()
         let request = store.zipRequest(all: all)
         self.request = request
         if !request.originals.isEmpty { phase = .repack }
@@ -128,8 +137,13 @@ final class ZIPController {
         store.insertZIP(output, request: request)
         await store.flush()
         // A failed manifest write must leave both the inputs and the verified copy available.
-        if store.storageError == nil { phase = .ready(output.id, plan.bytes) }
-        else { reset() }
+        guard store.storageError == nil else { reset(); return }
+        phase = .ready(output.id, plan.bytes)
+        if choice != .ask {
+            keep(store, only: choice == .only)
+            store.showNotice("ZIP ready. Press ⌘Z to undo.")
+            await store.flush()
+        }
     }
 
     private func failed(_ error: Error, _ request: ZIPRequest, _ store: PocketStore) {

@@ -4,13 +4,13 @@
 
 DropPocket runs as one sandboxed macOS menu bar app. A single panel and a single ordered pocket serve the current task across windows. The project targets macOS 14 with Swift 6. It uses AppKit for native interaction, SwiftUI for presentation and XCTest for tests. The Xcode project, shared scheme and entitlements live in the repository.
 
-## Running system at P4
+## Running system at P5
 
 ```text
 NSApplication (LSUIElement)
   └─ AppDelegate
-       ├─ NSStatusItem → toggleShelf
-       ├─ ShelfControls → optional Carbon hot key
+       ├─ NSStatusItem → MenuStatus + toggleShelf
+       ├─ ShelfControls → preferences + optional Carbon hot key
        ├─ EdgeController → temporary NSPanel + FileDropView
        └─ ShelfPanel (NSPanel)
             ├─ PocketStore → PocketItem → FileReference + FolderSizer
@@ -18,6 +18,7 @@ NSApplication (LSUIElement)
             │             └─ ZIPController → ZIPPlan → ZIPService
             ├─ NSOpenPanel and PreviewPanel (QLPreviewView)
             └─ FileDropView → NSHostingView<ShelfView>
+                 ├─ Count badge and SettingsView
                  ├─ ReorderGrip → RowReorder
                  ├─ Thumbnail → QLThumbnailGenerator
                  └─ DragHandle.Source → file URL writers
@@ -29,9 +30,19 @@ The sandbox allows read and write access to user-selected locations for export. 
 
 Row and batch drag handles supply one NSURL writer per item, advertise copy only outside this app and keep the batch alive for the session. The destination owns any actual copy. Ending a drag leaves the pocket unchanged.
 
+### Presentation and preferences
+
+MenuStatus observes the count and ZIP phase. Only the count and progress percentage reach the template icon, tooltip and accessible status label. The first half of the ring tracks writing and the second half tracks verification. Idle status changes are observation-driven.
+
+After a successful external copy the same window can shrink to an 82 × 38 pt count badge. The panel keeps its top edge and horizontal center. The badge stays a drop target. Reopening uses the existing store and clamps the expanded window to the current screen. Pin Open, an active ZIP, an unfinished import or export, a pending decision and a storage error all prevent collapse. A cancelled edge reveal restores the prior badge or expanded window.
+
+ShelfControls persists the pin, edge, global shortcut and ZIP result preference in UserDefaults. The default ZIP choice is Ask Every Time. ZIPController snapshots the choice at the start of a job. It applies automatic choices only after verification and successful publication of the result with the inputs. Undo remains available.
+
 ### Selection, sorting and undo
 
 Click selection commits on mouse-up. A drag that passes the movement threshold captures the current delivery batch instead. A selected row uses all selected IDs in pocket order. An unselected row uses only its own ID. The footer handle uses the selection or defaults to all rows. Shift selection uses a stable anchor, with a separate focus for Quick Look and arrow navigation.
+
+Option-arrow keys move a temporary cursor independently of the saved selection. Option-Space toggles that row and Command-arrow keys move it. Explicit Paste Files reads only file URLs. Copy Files writes the same ordered URLs as the drag handle. A separate SwiftUI accessibility representation exposes names, sizes, selection, reorder, Locate and Remove actions independently of recycled drag views. The badge exposes only the count and reopen action. Focus announcements are scoped to the key shelf.
 
 The grip starts a local move session containing only a private row type. The shelf verifies the in-process dragging source, projects the pointer into the scrollable list and maps it to a slot between rows. Removing a row shifts slots after that row by one. The store commits once on drop. Cancelling, hovering and dropping back in the same slot leave the undo history unchanged.
 

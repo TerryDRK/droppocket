@@ -11,6 +11,7 @@ final class EdgeController {
     private var dwell: Task<Void, Never>?
     private var revealed = false
     private var previousOrigin: CGPoint?
+    private var previousBadge = false
     private var committed = false
     private var edge: ShelfEdge = .off
 
@@ -116,6 +117,7 @@ final class EdgeController {
     private func reveal() {
         guard let screen = strip.screen else { return }
         previousOrigin = shelf.isVisible ? shelf.frame.origin : nil
+        previousBadge = shelf.controls.collapsed
         revealed = true
         shelf.reveal(at: target.screenPoint, on: screen)
     }
@@ -138,7 +140,10 @@ final class EdgeController {
         target.endHover()
         strip.orderOut(nil)
         if revealed {
-            if let previousOrigin { shelf.setFrameOrigin(previousOrigin) }
+            if let previousOrigin {
+                if previousBadge { shelf.collapse() }
+                shelf.setFrameOrigin(previousOrigin)
+            }
             else { shelf.orderOut(nil) }
         }
         revealed = false

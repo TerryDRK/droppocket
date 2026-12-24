@@ -6,10 +6,64 @@ struct ShelfView: View {
     let reorder: RowReorder
     let choose: (ShelfPanel.Choice) -> Void
     @State private var confirmingClear = false
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let preview: () -> Void
+    let restore: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
+        Group {
+            if controls.collapsed {
+                Button(action: restore) {
+                    HStack(spacing: 8) {
+                        Image(.dropPocketMark).foregroundStyle(Color.accentColor)
+                        Text(store.items.count > 999 ? "999+" : "\(store.items.count)")
+                            .font(.headline).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open DropPocket")
+                .accessibilityValue(store.items.count == 1 ? "1 item" : "\(store.items.count) items")
+                .help("Reopen pocket")
+            } else if controls.showingSettings {
+                SettingsView(controls: controls)
+            } else {
+                shelf
+            }
+        }
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 18)
+            if reduceTransparency || contrast == .increased {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                shape.fill(.regularMaterial)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(store.receiving ? Color.accentColor : Color.primary.opacity(contrast == .increased ? 0.7 : 0.16),
+                              lineWidth: store.receiving ? 3 : (contrast == .increased ? 2 : 1))
+                .allowsHitTesting(false)
+        }
+        .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .onChange(of: store.notice) {
+            if let notice = store.notice { announce(notice) }
+        }
+        .onChange(of: store.zip.presentsSheet) {
+            if store.zip.presentsSheet { announce(store.zip.title) }
+        }
+    }
+
+    private func announce(_ message: String) {
+        guard let panel = NSApp.keyWindow as? ShelfPanel, panel.store === store else { return }
+        AccessibilityNotification.Announcement(message).post()
+    }
+
+    private var shelf: some View {
         VStack(spacing: 0) {
             if store.zip.presentsSheet {
                 HStack {
@@ -35,7 +89,9 @@ struct ShelfView: View {
             }
             if let error = store.storageError {
                 HStack {
-                    Text(error).font(.caption).foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(error).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if !store.readFailed { Button("Retry", action: store.retrySave) }
                 }.padding(.horizontal, 14).padding(.bottom, 6)
             }
@@ -51,7 +107,9 @@ struct ShelfView: View {
                 .padding(.bottom, 8)
             }
             if store.loading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if reduceMotion { Text("Opening pocket…") } else { ProgressView("Opening pocket…") }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if store.zip.presentsSheet {
                 ZIPView(store: store)
             } else if store.showingRemoved {
@@ -72,20 +130,16 @@ struct ShelfView: View {
             Text("\(copies) will be recoverable for 7 days. Originals stay in Finder.")
         }
         .padding(.bottom, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(store.receiving ? Color.accentColor : .secondary.opacity(0.2),
-                              lineWidth: store.receiving ? 3 : 1)
-                .allowsHitTesting(false)
-        }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(.dropPocketMark).foregroundStyle(Color.accentColor)
+            Image(.dropPocketMark).foregroundStyle(Color.accentColor).accessibilityHidden(true)
             Text("DropPocket").font(.headline)
-            if store.importing || store.savingCopies { ProgressView().controlSize(.small) }
+            if store.importing || store.savingCopies {
+                if reduceMotion { Image(systemName: "hourglass") }
+                else { ProgressView().controlSize(.small) }
+            }
             Spacer()
             if store.receiving {
                 Text("Release to add").foregroundStyle(Color.accentColor)
@@ -93,6 +147,14 @@ struct ShelfView: View {
                 Text(store.items.count == 1 ? "1 item" : "\(store.items.count) items")
                     .foregroundStyle(.secondary)
             }
+            Button { controls.pinned.toggle() } label: {
+                Image(systemName: controls.pinned ? "pin.fill" : "pin")
+                    .foregroundStyle(controls.pinned ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(controls.pinned ? "Unpin (⌘P)" : "Pin Open (⌘P)")
+            .accessibilityLabel("Pin Open")
+            .accessibilityValue(controls.pinned ? "On" : "Off")
             Button(action: store.undo) { Image(systemName: "arrow.uturn.backward") }
                 .buttonStyle(.plain)
                 .disabled(!store.canUndo)
@@ -101,12 +163,14 @@ struct ShelfView: View {
             Menu {
                 Button("Add Files…") { choose(.add) }
                 Button("Add Local Copies…") { choose(.local) }.disabled(store.readFailed || store.loading)
+                Button("Paste Files") { FileDrag.paste(store) }
+                Button("Copy Files") { FileDrag.copy(store) }.disabled(store.items.isEmpty)
                 Button(store.delivery().count > 1 ? "Save Copies…" : "Save a Copy…") {
                     let batch = store.delivery()
                     if store.ready(batch) { choose(.export(batch, clearAfterSaving: false)) }
                 }.disabled(store.items.isEmpty || store.savingCopies)
                 Button("Select All", action: store.selectAll).disabled(store.items.isEmpty)
-                Button("Quick Look", action: preview).disabled(store.focusedID == nil)
+                Button("Quick Look", action: preview).disabled(store.highlightedID == nil)
                 if !store.items.isEmpty { ZIPMenu(store: store) }
                 Divider()
                 Button("Remove Selected", action: store.removeSelected)
@@ -117,13 +181,7 @@ struct ShelfView: View {
                 Button("Recently Removed (\(store.removed.count))") { store.showingRemoved = true }
                     .disabled(store.zip.active)
                 Divider()
-                Picker("Open at Edge", selection: $controls.edge) {
-                    ForEach(ShelfEdge.allCases, id: \.self) { edge in
-                        Text(edge.rawValue).tag(edge)
-                    }
-                }
-                Toggle("Global Shortcut  ⌃⌥⌘P", isOn: $controls.shortcutEnabled)
-                if controls.shortcutUnavailable { Text("Shortcut unavailable") }
+                Button("Settings…") { controls.showingSettings = true }.disabled(store.zip.active)
                 Divider()
                 Button("Hide Pocket", action: dismiss)
                 Button("Quit DropPocket") { NSApp.terminate(nil) }
@@ -178,7 +236,7 @@ struct ShelfView: View {
             HStack {
                 addButton.labelStyle(.iconOnly)
                 Button(action: preview) { Image(systemName: "eye") }
-                    .disabled(store.focusedID == nil)
+                    .disabled(store.highlightedID == nil)
                     .accessibilityLabel("Quick Look")
                     .help("Quick Look (Space)")
                 Spacer()
@@ -215,6 +273,12 @@ struct ShelfView: View {
                         .background(Color.accentColor, in: Capsule())
                         .foregroundStyle(.white)
                         .overlay { DragHandle(store: store) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(zip ? "Drag ZIP" : label)
+                        .accessibilityValue("\(batch.count) items")
+                        .accessibilityHint("Activate to copy the files for Finder.")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { FileDrag.copy(store) }
                         .help("Drag copies of \(batch.count) items to another app")
                 }
             }
@@ -254,13 +318,37 @@ struct ShelfView: View {
                     proxy.scrollTo(id)
                 }
             }
-            .onChange(of: store.focusedID) {
-                if let id = store.focusedID { proxy.scrollTo(id) }
+            .onChange(of: store.highlightedID) {
+                guard let id = store.highlightedID, let row = store.items.first(where: { $0.id == id }) else { return }
+                proxy.scrollTo(id)
+                announce("\(row.name), \(store.selected.count) selected")
             }
         }
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, 10)
+        // Expose the full ordered set even when AppKit has recycled an
+        // offscreen row or its native drag overlays hide SwiftUI children.
+        .accessibilityRepresentation {
+            VStack {
+                ForEach(store.items) { item in
+                    let parent = counts[item.name, default: 0] > 1 && !item.file.owned
+                    let name = parent ? item.name + ", " + item.url.deletingLastPathComponent().lastPathComponent : item.name
+                    let detail = item.file.available ? PocketSize.total([item]).label : "Access needed"
+                    Button(name) { store.select(item.id) }
+                        .accessibilityValue(detail)
+                        .accessibilityAddTraits(store.selected.contains(item.id) ? .isSelected : [])
+                        .accessibilityAction(named: "Toggle selection") { store.select(item.id, toggling: true) }
+                        .accessibilityAction(named: "Move up") { store.nudge(item.id, by: -1) }
+                        .accessibilityAction(named: "Move down") { store.nudge(item.id, by: 1) }
+                    if !item.file.available && !item.file.owned {
+                        Button("Locate \(item.name)") { choose(.locate(item)) }
+                    }
+                    Button("Remove \(item.name) from pocket") { store.remove(item.id) }
+                        .disabled(store.zip.protectedIDs.contains(item.id))
+                }
+            }
+        }
     }
 
     private func row(_ item: PocketItem, showParent: Bool) -> some View {
@@ -272,14 +360,14 @@ struct ShelfView: View {
                 .frame(width: 16, height: 32)
                 .overlay { ReorderGrip(id: item.id, reorder: reorder) }
                 .help("Drag to reorder")
-                .accessibilityLabel("Reorder \(item.name)")
+                .accessibilityHidden(true)
             HStack(spacing: 8) {
                 Thumbnail(item: item)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
                     if !item.file.available {
                         Text(item.file.owned ? "Local copy unavailable" : "Access needed")
-                            .font(.caption).foregroundStyle(.orange)
+                            .font(.caption).foregroundStyle(.primary)
                     } else if item.file.owned {
                         Text(item.archive?.saved == true ? "Copy saved" : "Temporary")
                             .font(.caption).foregroundStyle(.secondary)
@@ -297,9 +385,10 @@ struct ShelfView: View {
             .frame(height: RowReorder.pitch)
             .overlay { DragHandle(store: store, row: item.id) }
             .help(item.url.path)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityAction { store.select(item.id) }
+            if selected {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            }
             if !item.file.available && !item.file.owned {
                 Button("Locate…") { choose(.locate(item)) }.controlSize(.small)
             }
@@ -314,8 +403,10 @@ struct ShelfView: View {
         .padding(.trailing, 8)
         .background(Color.accentColor.opacity(selected ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 8))
         .overlay {
-            if store.repeated.contains(item.id) || (store.selected.count > 1 && store.focusedID == item.id) {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 1.25)
+            if store.repeated.contains(item.id) || store.highlightedID == item.id {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(contrast == .increased ? Color.primary : .accentColor,
+                                  lineWidth: contrast == .increased ? 2 : 1.25)
                     .allowsHitTesting(false)
             }
         }

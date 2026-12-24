@@ -28,6 +28,26 @@ enum FileDrag {
     static func writers(for items: [PocketItem]) -> [NSURL] {
         items.map { $0.url as NSURL }
     }
+
+    static func copy(_ store: PocketStore, to board: NSPasteboard = .general) {
+        let batch = store.delivery()
+        guard store.ready(batch) else { return }
+        board.clearContents()
+        if board.writeObjects(writers(for: batch)) {
+            store.showNotice(batch.count == 1 ? "Copied 1 item. Paste in Finder." :
+                                "Copied \(batch.count) items. Paste in Finder.")
+        } else {
+            store.showNotice("Could not copy. Try Save a Copy instead.")
+        }
+    }
+
+    static func paste(_ store: PocketStore, from board: NSPasteboard = .general) {
+        guard board.availableType(from: [.fileURL]) != nil else {
+            store.showNotice("Copy files or folders in Finder before pasting.")
+            return
+        }
+        _ = read(board, into: store)
+    }
 }
 
 final class FileDropView: NSView {
@@ -88,7 +108,10 @@ final class FileDropView: NSView {
         }
         guard FileDrag.accepts(sender) else { return false }
         let accepted = FileDrag.read(sender.draggingPasteboard, into: store)
-        if accepted { dropped?() }
+        if accepted {
+            (window as? ShelfPanel)?.expand()
+            dropped?()
+        }
         return accepted
     }
 }
@@ -111,6 +134,7 @@ struct DragHandle: NSViewRepresentable {
         weak var store: PocketStore?
         var row: UUID?
         private var active: [PocketItem] = []
+        private weak var shelf: ShelfPanel?
         private var down: NSPoint?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -150,6 +174,7 @@ struct DragHandle: NSViewRepresentable {
                 return drag
             }
             store.delivering = true
+            shelf = window as? ShelfPanel
             let session = beginDraggingSession(with: draggingItems, event: event, source: self)
             session.draggingFormation = .pile
         }
@@ -165,6 +190,8 @@ struct DragHandle: NSViewRepresentable {
         ) {
             store?.delivering = false
             active.removeAll()
+            shelf?.deliveryEnded(operation)
+            shelf = nil
         }
     }
 }

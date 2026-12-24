@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 
 @main
 enum DropPocketApp {
@@ -13,6 +14,8 @@ enum DropPocketApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var lastStatus: MenuStatus?
+    private(set) var timeToStatus: TimeInterval?
     private(set) var statusItem: NSStatusItem?
     // Hosted tests create their own libraries in unique temporary roots.
     private static var testing: Bool {
@@ -27,11 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         guard let button = item.button else { return }
-        button.image = NSImage(resource: .dropPocketMark)
-        button.toolTip = "DropPocket"
-        button.setAccessibilityLabel("DropPocket")
+        observeStatus()
         button.target = self
         button.action = #selector(toggleShelf)
+        if let launch = NSRunningApplication.current.launchDate {
+            timeToStatus = Date().timeIntervalSince(launch)
+        }
         shelf.controls.edgeChanged = { [weak self] in
             guard let self else { return }
             edges.start(edge: shelf.controls.edge)
@@ -52,6 +56,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         shelf.controls.configureShortcut()
         edges.start(edge: shelf.controls.edge)
+    }
+
+    private func observeStatus() {
+        let status = withObservationTracking {
+            MenuStatus(store: shelf.store)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeStatus() }
+        }
+        guard lastStatus != status, let button = statusItem?.button else { return }
+        lastStatus = status
+        button.image = status.image()
+        button.toolTip = status.label
+        button.setAccessibilityLabel(status.label)
     }
 
     @objc private func volumesChanged(_ notification: Notification) {
@@ -87,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func toggleNearPointer() {
+        if shelf.controls.collapsed { shelf.expand(makeKey: true); return }
         if shelf.isVisible {
             shelf.orderOut(nil)
             return
@@ -98,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleShelf(_ sender: NSStatusBarButton) {
+        if shelf.controls.collapsed { shelf.expand(makeKey: true); return }
         if shelf.isVisible {
             shelf.orderOut(nil)
             return

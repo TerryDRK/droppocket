@@ -8,13 +8,15 @@ final class ShelfPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     let store: PocketStore
-    let controls = ShelfControls()
+    let controls: ShelfControls
     private(set) var preview: PreviewPanel?
     private(set) var picker: NSOpenPanel?
     private(set) lazy var target = FileDropView(store: store)
 
-    init(store: PocketStore = PocketStore()) {
+    init(store: PocketStore = PocketStore(), controls: ShelfControls = ShelfControls()) {
         self.store = store
+        self.controls = controls
+        store.zip.preferredChoice = { [weak controls] in controls?.zipChoice ?? .ask }
         super.init(
             contentRect: NSRect(origin: .zero, size: ShelfPlacement.size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -36,6 +38,7 @@ final class ShelfPanel: NSPanel {
             store: store, controls: controls, reorder: target.reorder,
             choose: { [weak self] purpose in self?.chooseFiles(purpose) },
             preview: { [weak self] in self?.togglePreview() },
+            restore: { [weak self] in self?.expand(makeKey: true) },
             dismiss: { [weak self] in self?.orderOut(nil) }
         )
         let host = NSHostingView(rootView: view)
@@ -49,13 +52,47 @@ final class ShelfPanel: NSPanel {
     }
 
     func show(below anchor: NSRect, on screen: NSScreen) {
+        expand()
         setFrameOrigin(ShelfPlacement.origin(below: anchor, in: screen.visibleFrame))
         makeKeyAndOrderFront(nil)
     }
 
     func reveal(at point: CGPoint, on screen: NSScreen) {
+        expand()
         setFrameOrigin(ShelfPlacement.near(point, in: screen.visibleFrame))
         orderFrontRegardless()
+    }
+
+    func deliveryEnded(_ operation: NSDragOperation) {
+        guard operation == .copy, isVisible, !controls.pinned, !controls.showingSettings,
+              !store.showingRemoved, !store.zip.active, !store.zip.presentsSheet,
+              !store.importing, !store.savingCopies, store.storageError == nil,
+              !store.items.isEmpty, picker == nil else { return }
+        collapse()
+    }
+
+    // Keep the same panel, drop target, top edge and horizontal center.
+    func collapse() {
+        guard !controls.collapsed else { return }
+        preview?.close()
+        preview = nil
+        controls.collapsed = true
+        let size = ShelfPlacement.badgeSize
+        setFrame(CGRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height,
+                        width: size.width, height: size.height), display: true)
+    }
+
+    func expand(makeKey: Bool = false) {
+        guard controls.collapsed else { return }
+        controls.collapsed = false
+        let size = ShelfPlacement.size
+        let anchor = CGRect(x: frame.midX, y: frame.maxY + 6, width: 0, height: 0)
+        let origin = screen.map { ShelfPlacement.origin(below: anchor, in: $0.visibleFrame) }
+            ?? CGPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height)
+        setFrame(CGRect(origin: origin, size: size), display: true)
+        if makeKey { makeKeyAndOrderFront(nil) }
+        store.purgeExpired()
+        Task { await store.refreshAccess() }
     }
 
     override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
@@ -137,6 +174,8 @@ final class ShelfPanel: NSPanel {
 
     override func orderOut(_ sender: Any?) {
         super.orderOut(sender)
+        controls.showingSettings = false
+        expand()
         if preview?.isVisible == true { preview?.close() }
         preview = nil
     }
@@ -144,6 +183,8 @@ final class ShelfPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         if let preview, preview.isVisible {
             preview.close()
+        } else if controls.showingSettings {
+            controls.showingSettings = false
         } else if store.zip.presentsSheet || store.zip.active {
             store.zip.dismiss(store)
         } else if store.showingRemoved {
@@ -164,15 +205,64 @@ final class ShelfPanel: NSPanel {
 
     // Only the key shelf handles these commands. No global key listener.
     private func handleShortcut(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, picker == nil else { return false }
-        if store.showingRemoved || store.zip.presentsSheet {
-            if Int(event.keyCode) == kVK_Escape { cancelOperation(nil) }
-            return Int(event.keyCode) == kVK_Escape
-        }
+        guard event.type == .keyDown, picker == nil, attachedSheet == nil else { return false }
         let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        let key = Int(event.keyCode)
+        if key == kVK_Escape {
+            if !event.isARepeat { cancelOperation(nil) }
+            return true
+        }
+        if firstResponder is NSTextView { return false }
+        if controls.collapsed {
+            if key == kVK_Return || key == kVK_Space { expand(makeKey: true); return true }
+            return false
+        }
+        if store.zip.presentsSheet {
+            guard key == kVK_Return, !event.isARepeat, flags.isEmpty || flags == .command else { return false }
+            switch store.zip.phase {
+            case .ready: store.zip.keep(store, only: flags == .command)
+            case .review: store.zip.confirm(store)
+            case .failed: store.zip.retry(store)
+            case .contents, .options: store.zip.dismiss(store)
+            default: return false
+            }
+            return true
+        }
+        if store.showingRemoved { return false }
+        if flags == .command && key == kVK_ANSI_Comma && !store.zip.active {
+            controls.showingSettings.toggle()
+            return true
+        }
+        if controls.showingSettings { return false }
+        if flags == .option {
+            switch key {
+            case kVK_UpArrow, kVK_DownArrow:
+                store.step(key == kVK_UpArrow ? -1 : 1, extending: false, preservingSelection: true)
+            case kVK_Space:
+                if let id = store.highlightedID, !event.isARepeat { store.select(id, toggling: true) }
+            default: return false
+            }
+            return true
+        }
+        if flags == [.command, .shift] {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "a": store.clearSelection()
+            case "j": store.zip.start(store, all: true)
+            case "o": if !store.readFailed && !store.loading { chooseFiles(.local) }
+            default: return false
+            }
+            return true
+        }
         if flags == .command {
+            if key == kVK_UpArrow || key == kVK_DownArrow {
+                if let id = store.highlightedID { store.nudge(id, by: key == kVK_UpArrow ? -1 : 1) }
+                return true
+            }
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "a": store.selectAll()
+            case "p": controls.pinned.toggle()
+            case "c": FileDrag.copy(store)
+            case "v": FileDrag.paste(store)
             case "z": store.undo()
             case "o": chooseFiles()
             case "j": store.zip.start(store)
@@ -189,7 +279,6 @@ final class ShelfPanel: NSPanel {
         case kVK_DownArrow: store.step(1, extending: flags == .shift)
         case kVK_Delete, kVK_ForwardDelete: store.removeSelected()
         case kVK_Space: if !event.isARepeat { togglePreview() }
-        case kVK_Escape: if !event.isARepeat { cancelOperation(nil) }
         default: return false
         }
         return true
@@ -198,6 +287,7 @@ final class ShelfPanel: NSPanel {
 
 enum ShelfPlacement {
     static let size = CGSize(width: 356, height: 348)
+    static let badgeSize = CGSize(width: 82, height: 38)
 
     static func origin(below anchor: CGRect, in visibleFrame: CGRect) -> CGPoint {
         let bounds = visibleFrame.insetBy(dx: 8, dy: 8)

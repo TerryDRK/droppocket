@@ -60,6 +60,7 @@ struct ZIPButton: View {
 
 struct ZIPProgressView: View {
     let store: PocketStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack {
@@ -72,9 +73,10 @@ struct ZIPProgressView: View {
                             .monospacedDigit()
                     }.font(.caption)
                     ProgressView(value: Double(progress.done), total: Double(max(1, progress.total)))
+                        .accessibilityLabel(progress.verifying ? "Verifying ZIP" : "Compressing")
                 }
             } else {
-                ProgressView().controlSize(.small)
+                if !reduceMotion { ProgressView().controlSize(.small) }
                 if case .publishing = store.zip.phase { Text("Saving ZIP…") }
                 else { Text("Checking files…") }
                 Spacer()
@@ -186,7 +188,9 @@ struct ZIPView: View {
             Text("What stays in DropPocket?").fontWeight(.medium)
             HStack {
                 Button("Keep ZIP Only") { store.zip.keep(store, only: true) }
-                Button("Keep Both") { store.zip.keep(store, only: false) }.buttonStyle(.borderedProminent)
+                    .help("Keep ZIP Only (⌘Return)")
+                Button("Keep Both") { store.zip.keep(store, only: false) }
+                    .buttonStyle(.borderedProminent).help("Keep Both (Return)")
             }
             .disabled(editing)
             .controlSize(.large)

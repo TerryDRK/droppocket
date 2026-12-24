@@ -72,7 +72,9 @@ final class PocketStore {
     var items: [PocketItem] { state.items }
     var selected: Set<UUID> { state.selected }
     var focusedID: UUID? { state.focus }
-    var focusedItem: PocketItem? { items.first { $0.id == focusedID } }
+    private(set) var cursor: UUID?
+    var highlightedID: UUID? { cursor ?? focusedID }
+    var focusedItem: PocketItem? { items.first { $0.id == highlightedID } }
     var canUndo: Bool { !history.isEmpty && !zip.active }
     private(set) var repeated = Set<UUID>()
     private(set) var notice: String?
@@ -166,6 +168,7 @@ final class PocketStore {
 
     func select(_ id: UUID, extending: Bool = false, toggling: Bool = false) {
         guard let end = items.firstIndex(where: { $0.id == id }) else { return }
+        cursor = nil
         if extending, let start = items.firstIndex(where: { $0.id == state.anchor }) {
             let range = items[min(start, end)...max(start, end)].map(\.id)
             state.selected = toggling ? selected.union(range) : Set(range)
@@ -177,20 +180,23 @@ final class PocketStore {
         if !selected.contains(id) { state.anchor = state.focus }
     }
 
-    func step(_ offset: Int, extending: Bool) {
+    func step(_ offset: Int, extending: Bool, preservingSelection: Bool = false) {
         guard !items.isEmpty else { return }
-        let current = items.firstIndex { $0.id == focusedID } ?? (offset > 0 ? -1 : items.count)
+        let current = items.firstIndex { $0.id == highlightedID } ?? (offset > 0 ? -1 : items.count)
         let index = min(items.count - 1, max(0, current + offset))
+        if preservingSelection { cursor = items[index].id; return }
         select(items[index].id, extending: extending)
     }
 
     func selectAll() {
+        cursor = nil
         state.selected = Set(items.map(\.id))
         state.anchor = items.first?.id
         state.focus = state.focus ?? items.first?.id
     }
 
     func clearSelection() {
+        cursor = nil
         state.selected.removeAll()
         state.focus = nil
         state.anchor = nil
@@ -199,6 +205,11 @@ final class PocketStore {
     func delivery(from row: UUID? = nil) -> [PocketItem] {
         if let row, !selected.contains(row) { return items.filter { $0.id == row } }
         return selected.isEmpty ? items : items.filter { selected.contains($0.id) }
+    }
+
+    func nudge(_ id: UUID, by offset: Int) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        move(id, before: index + (offset > 0 ? 2 : -1))
     }
 
     // Insertion slots refer to the order before the row is lifted.
@@ -235,6 +246,7 @@ final class PocketStore {
             if item.file.owned { state.removed.append(removal(for: item, position: position)) }
         }
         state.items.removeAll { ids.contains($0.id) }
+        if let cursor, ids.contains(cursor) { self.cursor = nil }
         state.selected.subtract(ids)
         if let focus = state.focus, ids.contains(focus) {
             state.focus = items.first(where: { selected.contains($0.id) })?.id
@@ -251,6 +263,7 @@ final class PocketStore {
 
     func undo() {
         guard canUndo, var previous = history.popLast() else { return }
+        cursor = nil
         let restoring = Set(previous.items.map(\.id))
         let retired = Set(previous.removed.map(\.id))
         for (position, item) in items.enumerated() where !restoring.contains(item.id) {
@@ -440,6 +453,7 @@ extension PocketStore {
     }
 
     func restoreSelection(_ request: ZIPRequest) {
+        cursor = nil
         state.selected = request.selected.intersection(items.map(\.id))
         state.focus = request.focus.flatMap { selected.contains($0) ? $0 : nil }
         state.anchor = request.anchor.flatMap { selected.contains($0) ? $0 : nil }

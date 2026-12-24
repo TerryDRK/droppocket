@@ -81,11 +81,19 @@ The first large-file prototype peaked at 279 MiB with Foundation reads. Switchin
 
 ## P5 · Everyday use · v0.5.0
 
-- [ ] P5.1 Polish light and dark appearances, focus, contrast, reduced motion, progress and error states. Keep the menu bar free of filenames.
+- [x] P5.1 Polish light and dark appearances, focus, contrast, reduced motion, progress and error states. Keep the menu bar free of filenames.
 - [ ] P5.2 Add Pin Open, post-drag badge and Settings. Validate repeat drags and full keyboard operation with VoiceOver.
 - [ ] P5.3 Record launch time, idle CPU and memory during previews and compression. Retest the P1 matrix.
 
 **Exit check.** Complete the rental application workflow in the product design, cancel another batch and restore after restart.
+
+**Hosted verification · 2026-12-24.** EverydayTests runs the four-item rental example with synthetic file URLs and a local copy. It checks the ZIP contents, two ordered handoffs through a private pasteboard, collapse, reopen, pin, cancellation, recovery from disk and continued access after clearing. It exercises both automatic ZIP choices and Undo, as well as cancelling an edge reveal and dropping directly on a badge. The browser's upload result remains outside this test.
+
+The test suite captures Aqua, Dark Aqua and high-contrast window appearances, Settings and the badge. Selection has a checkmark and a distinct focus ring. A reduced-motion layout suppresses animated transitions and replaces indeterminate activity with static feedback. The hosted accessibility test enables the SwiftUI accessibility tree locally. It checks filenames, remove actions, selection scope, count, pin and the privacy of the collapsed badge. A spoken VoiceOver run and interaction under system-wide accessibility settings remain open.
+
+**Performance sample.** `make test-everyday-profile` ran in a separate sandboxed Debug host on macOS 27.2.1 with one 3440 × 1440 pt screen and a bottom Dock. The status button was ready 0.585 s after process launch. Idle CPU over five seconds averaged 0.53% of one core. Peak RSS was 88.5 MiB at idle and 106.2 MiB after Quick Look and again after compressing and verifying a synthetic 256 MiB file. These are cumulative process peaks including XCTest, excluding separate Quick Look services. A distribution build may differ.
+
+**P1 retest.** The hosted drag, edge, shortcut, screen placement and copy checks passed. The desktop driver returned `noWindowsAvailable` during both direct and edge drags from a full-screen Finder test window. The isolated shelf received no rows. Real Finder delivery, edge dwell, Mail and browser handoff, additional displays and side Dock placements still need hands-on verification. No system settings were changed.
 
 ## P6 · Release qualification · v1.0.0
 

@@ -22,16 +22,25 @@ enum ShelfEdge: String, CaseIterable {
 @MainActor
 @Observable
 final class ShelfControls {
-    var edge = ShelfEdge(rawValue: UserDefaults.standard.string(forKey: "edge") ?? "") ?? .right {
+    private let defaults: UserDefaults
+    var showingSettings = false
+    var collapsed = false
+    var pinned: Bool {
+        didSet { defaults.set(pinned, forKey: "pinOpen") }
+    }
+    var zipChoice: ZIPChoice {
+        didSet { defaults.set(zipChoice.rawValue, forKey: "zipChoice") }
+    }
+    var edge: ShelfEdge {
         didSet {
-            UserDefaults.standard.set(edge.rawValue, forKey: "edge")
+            defaults.set(edge.rawValue, forKey: "edge")
             edgeChanged?()
         }
     }
 
-    var shortcutEnabled = UserDefaults.standard.bool(forKey: "shortcutEnabled") {
+    var shortcutEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(shortcutEnabled, forKey: "shortcutEnabled")
+            defaults.set(shortcutEnabled, forKey: "shortcutEnabled")
             configureShortcut()
         }
     }
@@ -40,6 +49,14 @@ final class ShelfControls {
     @ObservationIgnored var toggle: (() -> Void)?
     @ObservationIgnored private var hotKey: EventHotKeyRef?
     @ObservationIgnored private var handler: EventHandlerRef?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        edge = ShelfEdge(rawValue: defaults.string(forKey: "edge") ?? "") ?? .right
+        shortcutEnabled = defaults.bool(forKey: "shortcutEnabled")
+        pinned = defaults.bool(forKey: "pinOpen")
+        zipChoice = ZIPChoice(rawValue: defaults.string(forKey: "zipChoice") ?? "") ?? .ask
+    }
 
     func configureShortcut() {
         if let hotKey { UnregisterEventHotKey(hotKey) }
